@@ -40,6 +40,15 @@ python tools/fetch_tea_key.py
 #   → TEA key for OBI-XXXXXX: 00112233445566778899AABBCCDDEEFF
 ```
 
+> **`SSL: CERTIFICATE_VERIFY_FAILED`?** Python traut der Zertifikatskette der Cloud nicht — typisch bei
+> einem frischen python.org-Build auf macOS (dort einmal `Install Certificates.command` ausführen) oder in
+> einem Firmennetz, das TLS aufbricht: dessen Root-CA liegt im Zertifikatsspeicher des Betriebssystems und
+> nicht dort, wo Python sucht. Abhilfe: `pip install truststore` — das Script nutzt den Speicher des
+> Betriebssystems automatisch, sobald das Paket da ist
+> ([#122](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/122)) — oder das CA-Bundle
+> selbst angeben: `SSL_CERT_FILE=/pfad/zur/ca.pem`. Die Prüfung nicht abschalten: über diese Verbindung
+> geht dein Account-Passwort.
+
 **Oder per Hand (curl):**
 ```bash
 # ① einloggen → Token

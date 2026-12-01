@@ -9,12 +9,43 @@ Use it for your own device. Dead simple: run it and enter three things -- email,
     python fetch_tea_key.py
 
 No third-party packages needed (Python standard library only).
+
+If it stops with "SSL: CERTIFICATE_VERIFY_FAILED", Python does not trust the cloud's certificate -- see
+the help text the script prints in that case. The short version: `pip install truststore` (the script
+then uses the operating system's certificate store), or on a python.org macOS build run
+"Install Certificates.command" once.
 """
 import json
+import ssl
 import sys
 import getpass
 import urllib.request
 import urllib.error
+
+# Trust whatever the OPERATING SYSTEM trusts, if truststore is installed (pip install truststore,
+# needs Python 3.10+). Two common setups fail without it, both as "SSL: CERTIFICATE_VERIFY_FAILED" on
+# the login below: a python.org build on macOS, whose own CA bundle a fresh install leaves empty, and a
+# company network that inspects TLS, whose root CA sits in the OS store and nowhere Python looks.
+# Entirely optional -- without the package nothing changes, so this still needs no third-party package.
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except Exception:
+    pass
+
+# Shown instead of a bare "network error: [SSL: CERTIFICATE_VERIFY_FAILED] ..." -- that line tells you
+# what happened but not what to do about it.
+TLS_HELP = """certificate verification failed for %s
+  %s
+
+Python did not trust the server's certificate chain. The usual causes, and what fixes them:
+  * macOS with a python.org build: run "Install Certificates.command" once
+    (/Applications/Python 3.x/Install Certificates.command) -- it fills Python's own CA bundle.
+  * A company network that inspects TLS, or any other private root CA: pip install truststore
+    This script picks that up automatically and then trusts the operating system's store.
+  * Or point Python at the CA bundle yourself: SSL_CERT_FILE=/path/to/ca.pem python fetch_tea_key.py
+
+Do not switch verification off: your OBI account password goes over this connection."""
 
 LOGIN_URL = "https://www.obi.de/regi/auth/api/public/login"
 API       = "https://energy-tracking-backend.prod-eks.dbs.obi.solutions"
@@ -32,6 +63,8 @@ def _post(url, body, headers):
     except urllib.error.HTTPError as e:
         sys.exit("HTTP %s from %s: %s" % (e.code, url, e.read().decode(errors="replace")[:200]))
     except urllib.error.URLError as e:
+        if isinstance(e.reason, ssl.SSLCertVerificationError):
+            sys.exit(TLS_HELP % (url, e.reason))
         sys.exit("network error: %s" % e.reason)
 
 
