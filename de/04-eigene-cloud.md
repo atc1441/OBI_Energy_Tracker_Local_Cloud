@@ -53,7 +53,7 @@ python tools/fetch_tea_key.py
 ```bash
 # ① einloggen → Token
 TOKEN=$(curl -s https://www.obi.de/regi/auth/api/public/login \
-  -H 'content-type: application/json' -H 'x-app-type: b2c' \
+  -H 'content-type: application/json' -H 'x-app-type: b2c' -H 'User-Agent: heyOBI APP' \
   -d '{"email":"deine@mail.de","password":"DEIN_PASSWORT","country":"DE"}' | jq -r .token)
 
 # ② Gerät-Key anfragen (jedes gültige Login + BLE-Name; keine Konto-Besitz-Prüfung)
