@@ -62,7 +62,7 @@ python tools/fetch_tea_key.py
 ```bash
 # ① log in → token
 TOKEN=$(curl -s https://www.obi.de/regi/auth/api/public/login \
-  -H 'content-type: application/json' -H 'x-app-type: b2c' \
+  -H 'content-type: application/json' -H 'x-app-type: b2c' -H 'User-Agent: heyOBI APP' \
   -d '{"email":"you@example.com","password":"YOUR_PASSWORD","country":"DE"}' | jq -r .token)
 
 # ② ask the cloud for this device's key (any valid login + the BLE name; no account-ownership check)
