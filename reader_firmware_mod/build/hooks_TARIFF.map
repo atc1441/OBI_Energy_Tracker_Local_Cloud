@@ -1,0 +1,86 @@
+
+Merging object attributes
+
+
+Discarded input sections
+
+ .data          0x00000000        0x0 build/hooks_TARIFF.o
+ .bss           0x00000000        0x0 build/hooks_TARIFF.o
+ .comment       0x00000000       0x13 build/hooks_TARIFF.o
+ .ARM.attributes
+                0x00000000       0x2c build/hooks_TARIFF.o
+ .text          0x00000000        0x0 build/hooks_TARIFF-entry.o
+ .data          0x00000000        0x0 build/hooks_TARIFF-entry.o
+ .bss           0x00000000        0x0 build/hooks_TARIFF-entry.o
+ .ARM.attributes
+                0x00000000       0x1c build/hooks_TARIFF-entry.o
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+HOOKS            0x0000ee08         0x00001000         xr
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+
+.text           0x0000ee08       0xc6
+ *(.text.entry_int24)
+ .text.entry_int24
+                0x0000ee08        0xa build/hooks_TARIFF-entry.o
+                0x0000ee08                entry_int24
+ *(.text.entry_sxth16_fix)
+ .text.entry_sxth16_fix
+                0x0000ee12        0x8 build/hooks_TARIFF-entry.o
+                0x0000ee12                entry_sxth16_fix
+ *(.text.entry_sxtb8_fix)
+ *(.text.entry_power_correct)
+ *(.text.entry_power_correct2)
+ *(.text.entry_tariff_loop)
+ *fill*         0x0000ee1a        0x2 
+ .text.entry_tariff_loop
+                0x0000ee1c       0x44 build/hooks_TARIFF-entry.o
+                0x0000ee1c                entry_tariff_loop
+ *(.text.entry_tariff_tx)
+ .text.entry_tariff_tx
+                0x0000ee60       0x38 build/hooks_TARIFF-entry.o
+                0x0000ee60                entry_tariff_tx
+ *(.text*)
+ .text          0x0000ee98       0x36 build/hooks_TARIFF.o
+                0x0000ee98                hook_decode_int24
+ *(.rodata*)
+
+.glue_7         0x0000eed0        0x0
+ .glue_7        0x0000eed0        0x0 linker stubs
+
+.glue_7t        0x0000eed0        0x0
+ .glue_7t       0x0000eed0        0x0 linker stubs
+
+.vfp11_veneer   0x0000eed0        0x0
+ .vfp11_veneer  0x0000eed0        0x0 linker stubs
+
+.v4_bx          0x0000eed0        0x0
+ .v4_bx         0x0000eed0        0x0 linker stubs
+
+.iplt           0x0000eed0        0x0
+ .iplt          0x0000eed0        0x0 build/hooks_TARIFF-entry.o
+
+.igot.plt       0x0000eed0        0x0
+ .igot.plt      0x0000eed0        0x0 build/hooks_TARIFF-entry.o
+
+.rel.dyn        0x0000eed0        0x0
+ .rel.iplt      0x0000eed0        0x0 build/hooks_TARIFF-entry.o
+
+.vendor
+ *(.vendor_sub_4700)
+
+/DISCARD/
+ *(.ARM.exidx*)
+ *(.ARM.extab*)
+ *(.comment)
+ *(.note*)
+ *(.ARM.attributes*)
+LOAD build/hooks_TARIFF.o
+LOAD build/hooks_TARIFF-entry.o
+OUTPUT(build/hooks_TARIFF.elf elf32-littlearm)
+LOAD linker stubs

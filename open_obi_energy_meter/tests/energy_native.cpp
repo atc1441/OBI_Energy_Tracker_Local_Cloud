@@ -127,7 +127,31 @@ static void replayIssue99() {
   assert(fresh.feed(3, 40 * MINUTE) && fresh.total == 3);
 }
 
+static void tariffRegs() {
+  // A DZG DWS7612.2T as read on 2026-12-12: 1.8.0 = 33 128 293 Wh, 1.8.2 = 16 858 293 Wh on the display.
+  const uint32_t IMP = 33128293, T2 = 16858293, T1 = IMP - T2;
+  assert(plausibleTariffRegs(T1, T2, IMP));
+  // A telegram of skew between the import snapshot and the tariff snapshot is fine, a real mismatch is not.
+  assert(plausibleTariffRegs(T1, T2 + OBI_TARIFF_SUM_TOL_WH, IMP));
+  assert(plausibleTariffRegs(T1 - OBI_TARIFF_SUM_TOL_WH, T2, IMP));
+  assert(!plausibleTariffRegs(T1, T2 + OBI_TARIFF_SUM_TOL_WH + 1, IMP));
+  assert(!plausibleTariffRegs(T1, 0, IMP));
+  // n/a anywhere is never plausible -- also what the reader sends before it has seen 1.8.1/1.8.2.
+  assert(!plausibleTariffRegs(0x7FFFFFFF, 0x7FFFFFFF, IMP));
+  assert(!plausibleTariffRegs(T1, T2, 0x7FFFFFFF));
+  // no overflow on large counters
+  assert(!plausibleTariffRegs(0xF0000000u, 0xF0000000u, IMP));
+
+  // counting up only; the first reading after boot (n/a on record) is always taken
+  assert(tariffRegsAdvance(0x7FFFFFFF, 0x7FFFFFFF, T1, T2));
+  assert(tariffRegsAdvance(T1, T2, T1, T2));
+  assert(tariffRegsAdvance(T1, T2, T1 + 5, T2));
+  assert(!tariffRegsAdvance(T1, T2, T1 - 1, T2));
+  assert(!tariffRegsAdvance(T1, T2, T1, T2 - 1));
+}
+
 int main() {
+  tariffRegs();
   sentinels();
   zeroRule();
   stepRule();

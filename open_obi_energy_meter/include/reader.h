@@ -37,6 +37,9 @@ struct Reader {
   uint16_t battery_mV = 0;
   uint8_t  flags = 0;            // b0 infrared, b1 lowpower, b2 timesync
   uint32_t import_ = 0, export_ = 0, power = 0;   // 0x7FFFFFFF = n/a
+  // tariff registers 1.8.1 / 1.8.2 in Wh -- only from a reader running the TARIFF_REGS build
+  // (reader_firmware_mod), which appends them after the CRC-covered [0:22] payload; 0x7FFFFFFF = n/a
+  uint32_t importT1 = 0x7FFFFFFF, importT2 = 0x7FFFFFFF;
   uint32_t calcPower = 0x7FFFFFFF;   // avg W from the Wh-counter deltas alone (signed, like `power`),
                                       // over a rolling window (see calcAnchor* below); 0x7FFFFFFF = n/a
   bool     haveCalcAnchor = false;   // calcAnchor* below holds a valid window start

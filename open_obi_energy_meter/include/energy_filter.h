@@ -56,3 +56,22 @@ static inline bool plausibleEnergyStep(uint32_t oldWh, uint32_t newWh, uint32_t 
 static inline bool zeroedOutCounter(uint32_t oldWh, uint32_t newWh) {
   return newWh == 0 && oldWh != 0 && !obi_na(oldWh);
 }
+
+// ---- tariff registers 1.8.1 / 1.8.2 (reader_firmware_mod TARIFF_REGS build) ----------------------------
+// Two-tariff meters count every Wh into 1.8.0 AND into the active tariff register 1.8.1 or 1.8.2 (DZG
+// DVS76/DWS76 handbook, 6.5.1 -- with the tariff function off everything goes to 1.8.0 and 1.8.1), so
+// 1.8.1 + 1.8.2 == 1.8.0. The extension bytes sit outside the payload's CRC16, so this sum is what vouches
+// for them. Both registers are read from the same telegram as 1.8.0 on the reader; the tolerance only
+// absorbs a telegram of skew between the reader's import snapshot and its tariff snapshot.
+static const uint32_t OBI_TARIFF_SUM_TOL_WH = 1000;
+
+static inline bool plausibleTariffRegs(uint32_t t1Wh, uint32_t t2Wh, uint32_t importWh) {
+  if (obi_na(t1Wh) || obi_na(t2Wh) || obi_na(importWh)) return false;
+  int64_t diff = (int64_t)t1Wh + (int64_t)t2Wh - (int64_t)importWh;
+  return diff >= -(int64_t)OBI_TARIFF_SUM_TOL_WH && diff <= (int64_t)OBI_TARIFF_SUM_TOL_WH;
+}
+
+// A tariff register only ever counts up -- a reading below the last accepted one is not a meter value.
+static inline bool tariffRegsAdvance(uint32_t oldT1, uint32_t oldT2, uint32_t t1Wh, uint32_t t2Wh) {
+  return (obi_na(oldT1) || t1Wh >= oldT1) && (obi_na(oldT2) || t2Wh >= oldT2);
+}

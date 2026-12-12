@@ -35,6 +35,14 @@ FPU) und splicen das Ergebnis in die Firmware.
   positiver Wert (+255 W bis +128 W) statt negativ ankommen. Nur auf
   Byte-Ebene verifiziert (siehe unten) — noch nicht live an einem echten
   Integer8-kodierenden Zähler getestet.
+- `reader_modded_89mock_v90_TARIFF.bin` — die int24-/Int16-Fixe plus die
+  **Tarifregister 1.8.1/1.8.2** (siehe „Tarifregister" unten), gebaut per
+  `./build.sh TARIFF && python splice_TARIFF.py`. Für Zweitarifzähler
+  (HT/NT, z. B. DZG DWS76xx.2T): Der Payload enthält neben 1.8.0 auch die
+  zählereigenen Register 1.8.1 und 1.8.2, ein Gateway mit
+  Tarifregister-Unterstützung zeigt sie als Import T1/T2. Live verifiziert
+  an einem DZG DWS7612.2T. `reader_modded_89mock_v90_TARIFF_sf9.bin` ist
+  dasselbe plus SF9.
 - `reader_modded_89mock_v90_sf9.bin` / `reader_modded_89mock_v90_DWSB20_2TH_sf9.bin` /
   `reader_modded_89mock_v90_EMHeHZP_sf9.bin` — die drei Builds oben, jeweils plus den
   LoRa-SF7→SF9-Patch (siehe „LoRa-SF9-Option" unten). **Opt-in, nicht unterstützt, verkürzt die
@@ -92,7 +100,7 @@ FPU) und splicen das Ergebnis in die Firmware.
   *Umbiege-Ansatz* selbst bleibt verworfen).
 - `build/` — NUR kompilierte Zwischendateien: `hooks.*` (reine Variante),
   `hooks_DWSB20_2TH.*` (DWSB20.2TH-Variante) und `hooks_EMHeHZP.*`
-  (EMH-eHZ-P-Variante), nebeneinander abgelegt, damit sich die Builds
+  (EMH-eHZ-P-Variante) und `hooks_TARIFF.*` (Tarifregister-Variante), nebeneinander abgelegt, damit sich die Builds
   nicht gegenseitig überschreiben. `build.sh` legt den Ordner bei Bedarf
   selbst an.
 
@@ -504,6 +512,32 @@ die DWSB20.2TH-Variante — die `FIX_INT8_SIGN` NICHT setzen — kompilieren
 und spleißen byte-identisch zu ihren bisherigen Release-Builds, was
 bestätigt, dass dieser Fix vollständig auf seine eigene Variante
 beschränkt bleibt.
+
+## Tarifregister 1.8.1 / 1.8.2 (`entry_tariff_loop`, `entry_tariff_tx`)
+
+Zweitarifzähler (HT/NT, vom Netzbetreiber umgeschaltet, z. B. DZG DVS76/DWS76 Typ „T" mit aktiver
+Tariffunktion und *InF on*) senden 1.8.1 und 1.8.2 im selben SML-Telegramm wie 1.8.0. Der Original-Reader
+schaut sie nie an: `sub_B348` läuft über OBIS `1-0:C.8.i*255` für i = 0..4, verlässt die Schleife aber,
+sobald C.8.0 gefunden ist (nur wenn C.8.0 fehlt, summiert er C.8.1..4).
+
+- **`entry_tariff_loop`** (ersetzt `cmp r4,#0 ; beq 0xB406` bei `0xB3E8`): behält das Original-Ergebnis
+  (1.8.0, falls vorhanden, sonst die Summe), lässt die Schleife aber weiterlaufen und legt für C = 1
+  (Bezug) die dekodierten Werte 1.8.1/1.8.2 zusammen mit einem Magic-Wort im RAM bei
+  `0x20001020..0x2000102B` ab. Jeder Bezugsdurchlauf, der 1.8.0 findet, setzt beide Werte zuerst auf
+  `0x7FFFFFFF` zurück, ein im Telegramm fehlendes Register wird also als n/a gesendet statt veraltet.
+- **`entry_tariff_tx`** (ersetzt `mov r0,r5 ; pop {r4,r5,r6,pc}` bei `0x69E8`, das Ende des
+  Energie-Payload-Serialisierers `sub_68DA`): Ist der Zwischenspeicher gültig, hängt er 1.8.1 bei
+  `[22:26]` und 1.8.2 bei `[26:30]` an (Big-Endian, Wh) und liefert 30 statt 22 zurück. Der Aufrufer
+  füllt für TEA auf 32 Byte auf; der Block `[0:22]` und seine CRC bleiben unverändert, ein Gateway ohne
+  Tarif-Unterstützung dekodiert den Frame also wie bisher und ignoriert die zusätzlichen Bytes.
+- Die Erweiterung liegt **außerhalb der CRC**. Das Gateway übernimmt sie deshalb nur, wenn
+  1.8.1 + 1.8.2 dem CRC-geschützten 1.8.0 desselben Frames entspricht (±1 kWh) und kein Register
+  rückwärts läuft.
+- Einspeise-Tarifregister (2.8.1/2.8.2) sowie 1.8.3/1.8.4 werden nicht übertragen: Die Payload-Puffer
+  sind 32 Byte groß, das reicht für genau zwei weitere 32-Bit-Werte.
+- Verifiziert per Emulation von `sub_B348` und `sub_68DA` (Unicorn) mit einem aufgezeichneten
+  DWS7612.2T-Telegramm, danach live an diesem Zähler: In jedem Frame galt 1.8.1 + 1.8.2 = 1.8.0, und
+  die Werte stimmten mit der Zähleranzeige überein.
 
 ## LoRa-SF9-Option (2026-07-21) — mehr Reichweite, kürzere Akkulaufzeit des Readers, opt-in und ohne Support
 

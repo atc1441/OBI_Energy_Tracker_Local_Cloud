@@ -1113,7 +1113,16 @@ static String describeEnergy(const uint8_t *pl, size_t n) {
       "[0:2]crc=%s [2]sv=%u [3]hv=%u [4]batt=%umV [5]flags=0x%02X(ir=%u,lp=%u) [6:10]imp=%lu [10:14]exp=%lu [14:18]pow=%ld",
       crcOk ? "ok" : "BAD", pl[2], pl[3], 20 * pl[4], flags, flags & 1, (flags >> 1) & 1,
       (unsigned long)import, (unsigned long)export_, (long)power);
-  return String(buf);
+  String s(buf);
+  if (n >= 30) {   // TARIFF_REGS reader build: 1.8.1 / 1.8.2 appended after the CRC-covered block
+    uint32_t t1 = rd_be32(pl + 22), t2 = rd_be32(pl + 26);
+    char tb[64];
+    snprintf(tb, sizeof tb, " [22:26]t1=%s [26:30]t2=%s",
+             obi_na(t1) ? "n/a" : String((unsigned long)t1).c_str(),
+             obi_na(t2) ? "n/a" : String((unsigned long)t2).c_str());
+    s += tb;
+  }
+  return s;
 }
 static String describeEnergyOld(const uint8_t *pl, size_t n) {
   if (n < 16) return "(payload too short)";
@@ -1384,6 +1393,27 @@ static void handleRx() {
             r->lastEnergyMs = nowMs;
             r->softver = nSoftver; r->hardver = nHardver; r->battery_mV = nBattery_mV; r->flags = nFlags;
             r->import_ = nImport; r->export_ = nExport; r->power = powerSane ? nPower : 0x7FFFFFFF;
+            // Tariff registers 1.8.1/1.8.2: the TARIFF_REGS reader build appends them at [22:26]/[26:30]
+            // (big-endian Wh) after the CRC-covered block, turning the 24-byte payload into 32. Outside the
+            // CRC, so they only count when they add up to this very frame's 1.8.0 (see energy_filter.h).
+            if (!legacy && plen >= 30) {
+              uint32_t t1 = rd_be32(p + 22), t2 = rd_be32(p + 26);
+              bool sumOk = plausibleTariffRegs(t1, t2, nImport);
+              bool upOk  = newBaseline || tariffRegsAdvance(r->importT1, r->importT2, t1, t2);
+              if (sumOk && upOk) {
+                bool first = obi_na(r->importT1);
+                r->importT1 = t1; r->importT2 = t2;
+                if (first) r->mqttDiscovered = false;   // announce the two tariff sensors to HA
+              } else if (!(obi_na(t1) && obi_na(t2))) {
+                Serial.printf("  [energy] %02X%02X%02X: tariff registers rejected -- 1.8.1=%lu 1.8.2=%lu 1.8.0=%lu%s\n",
+                              r->handle[0], r->handle[1], r->handle[2], (unsigned long)t1, (unsigned long)t2,
+                              (unsigned long)nImport, sumOk ? " (went backwards)" : " (sum mismatch)");
+              }
+            } else {
+              // No extension in this frame (reader flashed back to a build without TARIFF_REGS): drop the
+              // registers instead of freezing their last value in /api/readers and MQTT.
+              r->importT1 = r->importT2 = 0x7FFFFFFF;
+            }
             bthome_capture(*r);
             if (newBaseline) {   // don't let calcPower average across the jump -- restart its window here
               r->calcAnchorImport = nImport; r->calcAnchorExport = obi_na(nExport) ? 0 : nExport;
