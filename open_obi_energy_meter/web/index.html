@@ -354,7 +354,7 @@ async function tick(){try{
   [L.wifi,st.wifi?`<span class="dot on"></span>${st.ip} · ${st.wifi_rssi} dBm`:`<span class="dot off"></span>${L.offline}`],
   [L.mqtt,mqp],
   [L.radio,`<span class="dot on"></span>${st.freq_mhz} MHz · SF${st.sf} · BW${st.bw_khz}`],
-  [L.readers,`<span title="${L.rdrcount}"><b>${rdrOk(st,rs)}</b> / ${rdrBound(st,rs)}</span>`]
+  [L.readers,rdrPill(st,rs)]
  ].concat(st.temp_c!=null?[['Temp',`<b>${st.temp_c} °C</b>`]]:[])
   .map(p=>`<div class="pill"><span class="k">${p[0]}</span>${p[1]}</div>`).join('');
  $('#pair_st').textContent=st.pair_remaining_s>0?L.pairon.replace('%s',st.pair_remaining_s):L.pairoff;
@@ -488,6 +488,12 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const AL_NO_SIGNAL_BIT=1;
 function rdrBound(st,rs){return (rs||[]).filter(r=>r.assigned).length+((st&&st.readers_missing)||[]).length;}
 function rdrOk(st,rs){return (rs||[]).filter(r=>r.assigned&&!((r.problems||0)&AL_NO_SIGNAL_BIT)).length;}
+// Show the plain number of reader cards while everything bound is reporting -- "1 / 1" says nothing and
+// does not match the cards on screen. The moment one is silent or missing, the ratio appears instead.
+function rdrPill(st,rs){
+ const n=(rs||[]).length,ok=rdrOk(st,rs),bound=rdrBound(st,rs);
+ return ok===bound?`<b>${n}</b>`:`<span title="${L.rdrcount}"><b>${ok}</b> / ${bound}</span>`;
+}
 let _rs=[];
 // --- hide-unbound view state (persisted flag comes from /api/status; reveal/pairActive are live) ---
 let _hideUnbound=false,_revealTmp=false,_pairActive=false;
