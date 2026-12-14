@@ -197,6 +197,7 @@ const T={
   hideUnb:'Ungebundene ausblenden',unbHidden:'ungebunden ausgeblendet',unbShow:'anzeigen',unbHideAgain:'wieder ausblenden',
   none:'Noch keine Reader',waiting:'Warte auf einen Reader — Reader-Taste ~10 s halten (echtes Gateway aus).',
   uuidwait:'UUID noch unbekannt — Reader per Taste neu verbinden',
+  rdrcount:'meldend / an dieses Gateway gebunden (ungebundene zählen nicht mit)',
   note:'Notiz',notehint:'Notiz (z. B. Zähler- oder Vertragsnummer)',
   alNoSig:'seit %s kein Signal mehr',alGone:'seit dem Start des Gateways nicht gesehen (%s)',
   alBatt:'Batterie schwach (%s V)',alBoot:'steckt im Bootloader-Modus — kein Messbetrieb',
@@ -228,6 +229,7 @@ const T={
   hideUnb:'Hide unbound',unbHidden:'unbound hidden',unbShow:'show',unbHideAgain:'hide again',
   none:'No readers yet',waiting:'Waiting for a reader — hold its button ~10 s (real gateway off).',
   uuidwait:'UUID unknown yet — reconnect the reader with its button',
+  rdrcount:'reporting / bound to this gateway (unbound ones are not counted)',
   note:'Note',notehint:'Note (e.g. meter or contract number)',
   alNoSig:'no signal for %s',alGone:'not seen since the gateway started (%s)',
   alBatt:'battery low (%s V)',alBoot:'stuck in bootloader mode — not metering',
@@ -339,7 +341,7 @@ async function tick(){try{
   [L.wifi,st.wifi?`<span class="dot on"></span>${st.ip} · ${st.wifi_rssi} dBm`:`<span class="dot off"></span>${L.offline}`],
   [L.mqtt,mqp],
   [L.radio,`<span class="dot on"></span>${st.freq_mhz} MHz · SF${st.sf} · BW${st.bw_khz}`],
-  [L.readers,`<b>${rs.length}</b>`]
+  [L.readers,`<span title="${L.rdrcount}"><b>${rdrOk(st,rs)}</b> / ${rdrBound(st,rs)}</span>`]
  ].concat(st.temp_c!=null?[['Temp',`<b>${st.temp_c} °C</b>`]]:[])
   .map(p=>`<div class="pill"><span class="k">${p[0]}</span>${p[1]}</div>`).join('');
  $('#pair_st').textContent=st.pair_remaining_s>0?L.pairon.replace('%s',st.pair_remaining_s):L.pairoff;
@@ -467,6 +469,12 @@ function card(r){
  </div>`;
 }
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// How many readers this gateway is bound to, and how many of those are actually reporting. A bound reader
+// that has not been heard from since the gateway booted has no entry in /api/readers at all -- it only
+// shows up in st.readers_missing -- so both have to be counted (issue #133).
+const AL_NO_SIGNAL_BIT=1;
+function rdrBound(st,rs){return (rs||[]).filter(r=>r.assigned).length+((st&&st.readers_missing)||[]).length;}
+function rdrOk(st,rs){return (rs||[]).filter(r=>r.assigned&&!((r.problems||0)&AL_NO_SIGNAL_BIT)).length;}
 let _rs=[];
 // --- hide-unbound view state (persisted flag comes from /api/status; reveal/pairActive are live) ---
 let _hideUnbound=false,_revealTmp=false,_pairActive=false;
