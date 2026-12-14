@@ -54,8 +54,6 @@ h1{font-size:16px;margin:0;font-weight:650}.sub{color:var(--dim);font-size:12px}
 .alert .adis:hover{color:var(--txt)}
 .hidetog{display:inline-flex;align-items:center;gap:6px;color:var(--dim);font-size:12px;cursor:pointer;margin-left:4px;user-select:none}
 .hidetog input{width:auto;margin:0;cursor:pointer}
-#hideunb_badge a{color:var(--accent);cursor:pointer;text-decoration:none}
-#hideunb_badge a:hover{text-decoration:underline}
 .meta{color:var(--dim);font-size:12px;font-family:var(--mono)}
 .del{margin-left:0;background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:7px;padding:3px 9px;cursor:pointer;font-size:13px;line-height:1}
 .del:hover{border-color:var(--red);color:var(--red)}
@@ -179,7 +177,6 @@ footer b{font-family:var(--mono);color:var(--txt)}
 <div class="wrap">
  <div class="pairbar"><button class="b" id="pair_btn" onclick="pairAll()"></button><span class="meta" id="pair_st"></span>
   <label class="hidetog"><input type="checkbox" id="hideunb_cb" onchange="setHideUnbound()"><span id="hideunb_lbl"></span></label>
-  <span class="meta" id="hideunb_badge"></span>
   <label class="sorttog"><span id="sort_lbl"></span>
    <select id="sortsel" onchange="setSort()">
     <option value="id" id="osort_id"></option>
@@ -204,7 +201,7 @@ const T={
   pending:'nicht gebunden',addrd:'🔗 An Gateway binden',unassign:'Lösen',
   pendhint:'Wird nur angezeigt — noch nicht an dieses Gateway gebunden.',
   pairall:'🔗 Alle für 3 Min binden',pairon:'Auto-Binding aktiv — %s s',pairoff:'Neue Reader bleiben ausgegraut, bis du sie bindest.',
-  hideUnb:'Ungebundene ausblenden',unbHidden:'ungebunden ausgeblendet',unbShow:'anzeigen',unbHideAgain:'wieder ausblenden',
+  hideUnb:'Ungebundene ausblenden',
   none:'Noch keine Reader',waiting:'Warte auf einen Reader — Reader-Taste ~10 s halten (echtes Gateway aus).',
   uuidwait:'UUID noch unbekannt — Reader per Taste neu verbinden',
   rdrcount:'meldend / an dieses Gateway gebunden (ungebundene zählen nicht mit)',
@@ -238,7 +235,7 @@ const T={
   pending:'not bound',addrd:'🔗 Bind to gateway',unassign:'Unbind',
   pendhint:'Shown only — not yet bound to this gateway.',
   pairall:'🔗 Bind all for 3 min',pairon:'Auto-binding active — %s s',pairoff:'New readers stay greyed until you bind them.',
-  hideUnb:'Hide unbound',unbHidden:'unbound hidden',unbShow:'show',unbHideAgain:'hide again',
+  hideUnb:'Hide unbound',
   none:'No readers yet',waiting:'Waiting for a reader — hold its button ~10 s (real gateway off).',
   uuidwait:'UUID unknown yet — reconnect the reader with its button',
   rdrcount:'reporting / bound to this gateway (unbound ones are not counted)',
@@ -363,12 +360,9 @@ async function tick(){try{
  // hide-unbound view: reflect the persisted flag + pairing state, update the toggle + the "N hidden · show" badge
  _hideUnbound=!!st.hide_unbound; _pairActive=st.pair_remaining_s>0;
  { const cb=$('#hideunb_cb'); if(cb&&document.activeElement!==cb) cb.checked=_hideUnbound;   // don't fight an in-flight click
-   const nUnb=rs.filter(r=>!r.assigned).length; let badge='';
+   const nUnb=rs.filter(r=>!r.assigned).length;
    const tog=$('.hidetog'); if(tog) tog.style.display=nUnb>0?'':'none';   // only show the toggle when there ARE unbound readers to hide
-   if(_hideUnbound&&nUnb>0&&!_pairActive)
-     badge=_revealTmp?`<a onclick="hideUnboundAgain();return false" href="#">${L.unbHideAgain}</a>`
-                     :`${nUnb} ${L.unbHidden} · <a onclick="revealUnbound();return false" href="#">${L.unbShow}</a>`;
-   $('#hideunb_badge').innerHTML=badge; }
+ }
  // don't blow away a reader card while its interval/file input is focused (you'd never finish typing);
  // editId (unified edit mode) freezes the redraw too: the name input + box drag/drop mutate the DOM/_rs in place,
  // so a 1-s tick must not rebuild over it
@@ -511,7 +505,7 @@ function rdrPill(st,rs){
 }
 let _rs=[];
 // --- hide-unbound view state (persisted flag comes from /api/status; reveal/pairActive are live) ---
-let _hideUnbound=false,_revealTmp=false,_pairActive=false;
+let _hideUnbound=false,_pairActive=false;
 // Card order: 'id' keeps the gateway's own order (by handle, the default), 'az'/'za' sort by the display
 // name with the id as the fallback for unnamed readers. A browser-side preference -- a shared, hand-made
 // order would have to live on the gateway (issue #133).
@@ -523,14 +517,12 @@ function sortRs(list){
  const out=list.slice().sort((a,b)=>key(a).localeCompare(key(b))||a.id.localeCompare(b.id));
  return _sort==='za'?out.reverse():out;
 }
-// which reader cards to actually render: drop unbound ones when hiding is on — UNLESS temporarily revealed
-// or a pairing window is open (so you can always still bind a new reader)
-function visRs(list){return sortRs((_hideUnbound&&!_revealTmp&&!_pairActive)?list.filter(r=>r.assigned):list);}
+// which reader cards to actually render: drop unbound ones when hiding is on — unless a pairing window is
+// open, so a new reader can always still be bound (untick the box to see them again)
+function visRs(list){return sortRs((_hideUnbound&&!_pairActive)?list.filter(r=>r.assigned):list);}
 function redraw(){$('#list').innerHTML=visRs(_rs).map(card).join('');}
-async function setHideUnbound(){_revealTmp=false;const on=$('#hideunb_cb').checked;
+async function setHideUnbound(){const on=$('#hideunb_cb').checked;
  await fetch('/api/hideunbound?on='+(on?1:0),{method:'POST'}).catch(()=>{});tick();}
-function revealUnbound(){_revealTmp=true;tick();}       // temporary — reset on reload or when hiding is re-toggled
-function hideUnboundAgain(){_revealTmp=false;tick();}
 function nmKey(e,id){if(e.key==='Enter')toggleEdit(id);else if(e.key==='Escape'){editId=null;redraw();}}  // Enter=save+leave, Esc=discard+leave
 async function setIvQ(id,secs){await fetch('/api/interval?id='+id+'&seconds='+secs,{method:'POST'});tick();}   // one-tap preset (Live/10/30/60/120/300)
 function setIv(id){const v=$('#iv_'+id).value;if(v)setIvQ(id,v);}     // custom value from the input field
