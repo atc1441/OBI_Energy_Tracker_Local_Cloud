@@ -400,6 +400,7 @@ static String readersJson() {
     uint32_t age = (millis() - r.lastSeenMs) / 1000;
     j += "{\"id\":\"" + hex(r.handle, 3) + "\"";
     j += ",\"name\":" + jstr(r.name);
+    j += ",\"note\":" + jstr(r.note);
     j += ",\"boxcfg\":" + jstr(r.boxcfg);
     j += ",\"uuid\":" + (r.haveUuid ? "\"" + uuidStr(r.uuid) + "\"" : "null");
     j += ",\"type\":\"" + String(typeName(r.devType)) + "\"";
@@ -732,6 +733,25 @@ static void handleName() {
       }
     server.send(200, "application/json", "{\"ok\":true}");
   } else server.send(400, "application/json", "{\"ok\":false}");
+}
+
+// Set (or clear, empty text) a reader's free-text note -- serial or contract number, see Reader::note.
+static void handleNote() {
+  String id = server.arg("id");
+  if (id.length() != 6) { server.send(400, "application/json", "{\"ok\":false}"); return; }
+  uint8_t h[3];
+  for (int i = 0; i < 3; i++) h[i] = (uint8_t)strtol(id.substring(i * 2, i * 2 + 2).c_str(), nullptr, 16);
+  if (!gw_set_reader_note(h, server.arg("note").c_str())) {
+    server.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  // publish (or clear) the Note sensor right away instead of waiting for the next cycle, like a rename
+  if (mqtt.connected())
+    for (int i = 0; i < MAX_READERS; i++) {
+      Reader &r = readers[i];
+      if (r.used && r.haveData && !memcmp(r.handle, h, 3)) { publishDiscovery(r); r.mqttDiscovered = true; break; }
+    }
+  server.send(200, "application/json", "{\"ok\":true}");
 }
 
 // Set (or clear, empty name) the GATEWAY's own friendly display name (mirrors handleName() for readers).
@@ -3117,6 +3137,7 @@ static void startServices() {
   server.on("/api/factory_reset", HTTP_POST, guard(handleFactoryReset));  // wipe all settings + reboot to setup portal
   server.on("/api/assign",      HTTP_POST, guard(handleAssign));   // accept/drop a reader onto this gateway
   server.on("/api/name",        HTTP_POST, guard(handleName));    // set/clear a reader's friendly name
+  server.on("/api/note",        HTTP_POST, guard(handleNote));    // set/clear a reader's free-text note
   server.on("/api/gwname",      HTTP_POST, guard(handleGatewayName));  // set/clear the gateway's own friendly display name
   server.on("/api/boxcfg",      HTTP_POST, guard(handleBoxCfg));  // set/clear a reader's dashboard box layout
   server.on("/api/reader/price", HTTP_POST, guard(handleReaderPrice));  // per-reader price override / day-night tariff
@@ -3469,6 +3490,15 @@ static void publishDiscovery(const Reader &r) {
     mqtt.publish(topic.c_str(), p.c_str(), true);
   }
 
+  // Free-text note (issue #127), diagnostic. Only announced while one is set: an empty retained config
+  // removes the entity again, the same way the tariff-zone sensors come and go with the tariff mode.
+  { String t = "homeassistant/sensor/" + uid + "/note/config";
+    String p = r.note[0] ? ("{\"name\":\"Note\",\"uniq_id\":\"" + uid + "_note\",\"stat_t\":\"" + stt +
+                            "\",\"val_tpl\":\"{{ value_json.note }}\",\"icon\":\"mdi:tag-text-outline\""
+                            ",\"ent_cat\":\"diagnostic\"" + avty + "," + dev + "}")
+                         : String("");
+    mqtt.publish(t.c_str(), p.c_str(), true); }
+
   // Health: its own topic (see rdrHealthTopic) rather than the state JSON, so it updates when the reader
   // goes quiet. Deliberately NOT marked diagnostic -- this is the entity an automation watches.
   { String t = "homeassistant/sensor/" + uid + "/health/config";
@@ -3807,6 +3837,7 @@ static void mqttService() {
       // live: a real OTA test failed with "couldn't start the flash write, 7072 B free heap" while this
       // payload's earlier String-concatenation version was in place, publishing every second). A stack
       // buffer costs zero heap and creates zero fragmentation, however often this runs.
+      String noteJson = jstr(r.note);   // free text -- must be escaped, not pasted in raw
       char uuidBuf[42];
       if (r.haveUuid) { String u = uuidStr(r.uuid); snprintf(uuidBuf, sizeof uuidBuf, "\"%s\"", u.c_str()); }
       else strcpy(uuidBuf, "null");
@@ -3827,12 +3858,12 @@ static void mqttService() {
       }
       if (tv) snprintf(rateBuf, sizeof rateBuf, "%.2f", (double)tariffRateCentNow(r, tnow));
       else    strcpy(rateBuf, "null");
-      char p[800];
+      char p[900];   // headroom for the free-text note (Reader::note, up to 48 characters)
       int n = snprintf(p, sizeof p,
         "{\"id\":\"%s\",\"uuid\":%s,\"type\":\"%s\",\"battery_mV\":%u,\"rssi\":%d,\"snr\":%.1f,"
         "\"infrared\":%s,\"import\":%s,\"export\":%s,\"power\":%s,\"power_calc\":%s,"
         "\"softver\":%u,\"hardver\":%u,\"paired\":%s,\"legacy\":%s,\"bootloader\":%s,"
-        "\"interval\":%u,\"age_s\":%lu,"
+        "\"interval\":%u,\"age_s\":%lu,\"note\":%s,"
         "\"today_wh\":%s,\"today_exp_wh\":%s,\"today_cost\":%s,\"today_earn\":%s,"
         "\"tariff_mode\":%u,\"tariff_zone\":\"%s\",\"tariff_rate_cent\":%s,"
         "\"status\":\"%s\","
@@ -3841,7 +3872,7 @@ static void mqttService() {
         (r.flags & 1) ? "true" : "false", impBuf, expBuf, pwBuf, pwcBuf,
         r.softver, r.hardver, r.haveKey ? "true" : "false", r.legacy ? "true" : "false",
         r.inBootloader ? "true" : "false",
-        r.setInterval, (unsigned long)((millis() - r.lastSeenMs) / 1000),
+        r.setInterval, (unsigned long)((millis() - r.lastSeenMs) / 1000), noteJson.c_str(),
         todayWhBuf, todayExpBuf, todayCostBuf, todayEarnBuf,
         r.tariffMode, tv ? tariffZoneName(r, tnow) : "n/a", rateBuf,
         obi_status_name(readerProblems(r)),

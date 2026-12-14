@@ -193,6 +193,21 @@ static void loadName(const uint8_t h[3], char *out, size_t outsz) {
   p.end();
 }
 
+// Per-reader free-text note (serial/contract number, see Reader::note), persisted like the name.
+static void saveNote(const uint8_t h[3], const char *note) {
+  char k[8]; uuidKey(h, k);
+  Preferences p; p.begin("obinote", false);
+  if (note && note[0]) p.putString(k, note); else p.remove(k);
+  p.end();
+}
+static void loadNote(const uint8_t h[3], char *out, size_t outsz) {
+  char k[8]; uuidKey(h, k);
+  Preferences p; p.begin("obinote", true);
+  out[0] = 0;
+  p.getString(k, out, outsz);
+  p.end();
+}
+
 // Per-reader dashboard box layout (order + visibility), persisted like the name so it survives reboot AND
 // re-pair. Purely a web-UI cosmetic; the string is validated/built on the browser side (see gateway_web).
 static void saveBoxCfg(const uint8_t h[3], const char *cfg) {
@@ -309,6 +324,7 @@ static Reader *addReader(const uint8_t h[3]) {
     uint16_t iv = loadInterval(h);                  // persisted upload interval (0 = never configured)
     x.setInterval = iv ? iv : OBI_DEFAULT_INTERVAL; // new/unconfigured reader -> default, so it's shown in UI/MQTT AND pushed in the ACK
     loadName(h, x.name, sizeof x.name);             // restore the friendly name (empty = none set)
+    loadNote(h, x.note, sizeof x.note);             // restore the free-text note (empty = none set)
     loadBoxCfg(h, x.boxcfg, sizeof x.boxcfg);        // restore the dashboard box layout (empty = default)
     loadPriceCfg(h, x);                              // restore the price override / day-night tariff (if any)
     return &x;
@@ -488,9 +504,11 @@ bool gw_assign_reader(const uint8_t handle[3], bool on) {
 // inside a UTF-8 sequence, so trailing incomplete sequences are dropped. Control chars would break the
 // hand-built JSON (jstr only escapes quote/backslash), so they become spaces.
 // Only accepted for a known (live) reader; the HTTP layer turns a false return into a 400.
-bool gw_set_reader_name(const uint8_t handle[3], const char *name) {
-  char buf[25];
-  strlcpy(buf, name ? name : "", sizeof buf);
+// Copy user text into a fixed buffer, fit for a hand-built JSON string and for display: control characters
+// become spaces (jstr() only escapes quote/backslash), and a cut that would land inside a UTF-8 sequence
+// drops that whole sequence instead of leaving half of it behind.
+static void sanitizeText(char *buf, size_t cap, const char *in) {
+  strlcpy(buf, in ? in : "", cap);
   for (char *c = buf; *c; c++) if ((uint8_t)*c < 0x20) *c = ' ';
   size_t n = strlen(buf), i = n;
   while (i && ((uint8_t)buf[i - 1] & 0xC0) == 0x80) i--;    // back over continuation bytes
@@ -500,6 +518,11 @@ bool gw_set_reader_name(const uint8_t handle[3], const char *name) {
     if (n - (i - 1) < need) n = i - 1;                      // incomplete -> drop the whole sequence
   }
   buf[n] = 0;
+}
+
+bool gw_set_reader_name(const uint8_t handle[3], const char *name) {
+  char buf[25];
+  sanitizeText(buf, sizeof buf, name);
   for (auto &r : readers)
     if (r.used && !memcmp(r.handle, handle, 3)) {
       saveName(handle, buf);
@@ -509,6 +532,21 @@ bool gw_set_reader_name(const uint8_t handle[3], const char *name) {
     }
   return false;
 }
+// Set (or clear, with "") a reader's free-text note. Unlike the name this is not an HA device name, so no
+// discovery re-announce is needed -- the note rides along in the reader's state JSON and its own sensor.
+bool gw_set_reader_note(const uint8_t handle[3], const char *note) {
+  char buf[49];
+  sanitizeText(buf, sizeof buf, note);
+  for (auto &r : readers)
+    if (r.used && !memcmp(r.handle, handle, 3)) {
+      saveNote(handle, buf);
+      strlcpy(r.note, buf, sizeof r.note);
+      r.mqttDiscovered = false;   // (re)publish or clear the Note sensor, see publishDiscovery()
+      return true;
+    }
+  return false;
+}
+
 // Set (or clear, with "") a reader's dashboard box layout. Purely cosmetic web-UI state; the browser builds
 // the string, but we keep only the allowed characters (box keys are [a-z], plus ',' and '-') and drop control
 // chars so a malformed value can never break the hand-built JSON. NO MQTT re-publish — this touches nothing

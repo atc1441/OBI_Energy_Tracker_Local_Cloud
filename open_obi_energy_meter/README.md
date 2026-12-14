@@ -37,6 +37,9 @@ The home page. A status strip up top shows **WiFi**, **MQTT** (broker + message 
 card with its **import / export / power**, **battery** (with a charge bar), **optical-sensor** state and
 **last-seen** age. New readers show up greyed-out until you press **Bind** (or *Bind all for 3 min*); a
 bound reader also exposes a **Set interval** field and a **Flash firmware** picker right on its card.
+Behind the pencil, next to the display name, sits a free-text **note** (up to 48 characters) for whatever
+the name has no room for — a meter serial or the supplier's contract number. It shows up on the card, in
+`/api/readers`, in the reader's MQTT payload and as a diagnostic *Note* sensor in Home Assistant.
 
 **Alerts.** A bound reader that stops reporting is called out in a red banner above the cards, naming the
 reader and what is wrong: *no signal* (after 15 minutes, or five missed reports for a longer interval),
@@ -581,7 +584,10 @@ Die Startseite. Eine Statusleiste oben zeigt **WLAN**, **MQTT** (Broker + Nachri
 bekommt eine Karte mit **Bezug / Einspeisung / Leistung**, **Batterie** (mit Ladebalken), **Optik-Sensor**-
 Status und **Zuletzt gesehen**. Neue Reader erscheinen ausgegraut, bis du **Bind** drückst (oder *Bind all
 for 3 min*); ein gekoppelter Reader zeigt zusätzlich ein **Intervall setzen**-Feld und einen **Firmware
-flashen**-Auswähler direkt auf der Karte.
+flashen**-Auswähler direkt auf der Karte. Hinter dem Stift steht neben dem Anzeigenamen ein freies
+**Notizfeld** (bis 48 Zeichen) für das, wofür im Namen kein Platz ist — Zählernummer oder Vertragsnummer
+des Versorgers. Es erscheint auf der Karte, in `/api/readers`, im MQTT-Payload des Readers und als
+Diagnose-Sensor *Note* in Home Assistant.
 
 **Warnungen.** Meldet ein gebundener Reader nicht mehr, steht das in einem roten Banner über den Karten —
 mit Reader-Name und Problem: *kein Signal* (nach 15 Minuten, bei längerem Intervall nach fünf verpassten

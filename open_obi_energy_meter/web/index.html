@@ -65,6 +65,12 @@ h1{font-size:16px;margin:0;font-weight:650}.sub{color:var(--dim);font-size:12px}
 .edb:hover{border-color:var(--accent);color:var(--accent)}
 .edb.act{border-color:var(--accent);color:var(--accent);background:#12331f}
 .nmi{width:210px;max-width:55vw;font-size:16px;font-weight:600;padding:6px 9px}
+.nti{width:260px;max-width:70vw;font-size:13px;padding:5px 9px}
+/* long names/notes have to wrap instead of running off the card -- on a phone the header is only as wide
+   as the screen, and overflow-wrap is what makes an unbroken serial number break at all */
+.hd .id,.note{overflow-wrap:anywhere;min-width:0}
+.note{color:var(--dim);font-size:12.5px;margin:-2px 0 6px;display:flex;gap:6px;align-items:baseline}
+.note b{color:var(--txt);font-weight:600;font-family:var(--mono)}
 .uuid{font-family:var(--mono);font-size:11.5px;color:var(--dim);word-break:break-all;margin:7px 0 13px;
  padding:6px 9px;background:#0d131b;border-radius:8px;border:1px solid #1a222d}
 .uuid b{color:#9fb0c4;letter-spacing:.5px}
@@ -191,6 +197,7 @@ const T={
   hideUnb:'Ungebundene ausblenden',unbHidden:'ungebunden ausgeblendet',unbShow:'anzeigen',unbHideAgain:'wieder ausblenden',
   none:'Noch keine Reader',waiting:'Warte auf einen Reader — Reader-Taste ~10 s halten (echtes Gateway aus).',
   uuidwait:'UUID noch unbekannt — Reader per Taste neu verbinden',
+  note:'Notiz',notehint:'Notiz (z. B. Zähler- oder Vertragsnummer)',
   alNoSig:'seit %s kein Signal mehr',alGone:'seit dem Start des Gateways nicht gesehen (%s)',
   alBatt:'Batterie schwach (%s V)',alBoot:'steckt im Bootloader-Modus — kein Messbetrieb',
   alDis:'Meldung ausblenden (kommt wieder, wenn das Problem erneut auftritt)',
@@ -221,6 +228,7 @@ const T={
   hideUnb:'Hide unbound',unbHidden:'unbound hidden',unbShow:'show',unbHideAgain:'hide again',
   none:'No readers yet',waiting:'Waiting for a reader — hold its button ~10 s (real gateway off).',
   uuidwait:'UUID unknown yet — reconnect the reader with its button',
+  note:'Note',notehint:'Note (e.g. meter or contract number)',
   alNoSig:'no signal for %s',alGone:'not seen since the gateway started (%s)',
   alBatt:'battery low (%s V)',alBoot:'stuck in bootloader mode — not metering',
   alDis:'dismiss (comes back if the problem happens again)',
@@ -422,9 +430,14 @@ function toggleEdit(id){
  else{editId=id;redraw();const el=$('#nm_'+id);if(el){el.focus();el.select();}}   // entering -> jump into the name field
 }
 function saveNameIfChanged(id){
- const el=$('#nm_'+id);if(!el)return;
- const v=el.value.trim().slice(0,24),r=_rs.find(x=>x.id===id);
- if(r&&v!==(r.name||'')){r.name=v;fetch('/api/name?id='+id+'&name='+encodeURIComponent(v),{method:'POST'}).catch(()=>{});}
+ const r=_rs.find(x=>x.id===id);
+ const el=$('#nm_'+id);
+ if(el&&r){const v=el.value.trim().slice(0,24);
+  if(v!==(r.name||'')){r.name=v;fetch('/api/name?id='+id+'&name='+encodeURIComponent(v),{method:'POST'}).catch(()=>{});}}
+ // the note rides along with the same pencil: saved only when it actually changed
+ const nt=$('#nt_'+id);
+ if(nt&&r){const v=nt.value.trim().slice(0,48);
+  if(v!==(r.note||'')){r.note=v;fetch('/api/note?id='+id+'&note='+encodeURIComponent(v),{method:'POST'}).catch(()=>{});}}
 }
 function card(r){
  const nm=r.name?esc(r.name):'';
@@ -437,6 +450,9 @@ function card(r){
    <span class="meta">${nm?r.id.toUpperCase()+' · ':''}FW ${r.softver} · HW ${r.hardver}${r.legacy?' · legacy':''} · ${r.rssi} dBm · ${r.snr} dB${r.paired?' · 🔒':''}</span>
    <button class="edb${editId===r.id?' act':''}" onclick="toggleEdit('${r.id}')" title="${editId===r.id?L.bdone:L.bedit}">✎</button>
    <button class="del" ${editId===r.id?'disabled':''} onclick="delReader('${r.id}')" title="${L.del}">✕</button></div>
+  ${editId===r.id
+   ?`<div class="note"><input class="nti" id="nt_${r.id}" maxlength="48" value="${esc(r.note||'')}" placeholder="${L.notehint}" onkeydown="nmKey(event,'${r.id}')"></div>`
+   :(r.note?`<div class="note">${L.note}: <b>${esc(r.note)}</b></div>`:'')}
   <div class="uuid">${r.uuid?('<b>UUID</b> '+r.uuid):L.uuidwait}</div>
   ${r.bootloader?`<div class="boot">⚙ ${L.boot}</div>`:''}
   <div class="mx">${mxHtml(r)}</div>
