@@ -15,6 +15,7 @@ struct ObiRamSample {
   uint32_t ep;          // unix epoch of the sample; 0 marks a dropped entry (see forget())
   uint32_t imp, exp;    // Wh counters
   uint32_t pw;          // power -- signed once cast to int32_t, obi_na() when not available
+  uint16_t batt;        // battery in mV, 0 = "unchanged since the last row" (see appendSample)
   uint8_t  h[3];        // reader handle, so a single ring serves every reader
 };
 
@@ -34,10 +35,10 @@ struct ObiRamHistory {
   bool active() const { return buf != nullptr && cap != 0; }
   uint16_t count() const { return used; }
 
-  void push(const uint8_t handle[3], uint32_t ep, uint32_t imp, uint32_t exp, uint32_t pw) {
+  void push(const uint8_t handle[3], uint32_t ep, uint32_t imp, uint32_t exp, uint32_t pw, uint16_t batt) {
     if (!active()) return;
     ObiRamSample &s = buf[head];
-    s.ep = ep; s.imp = imp; s.exp = exp; s.pw = pw;
+    s.ep = ep; s.imp = imp; s.exp = exp; s.pw = pw; s.batt = batt;
     s.h[0] = handle[0]; s.h[1] = handle[1]; s.h[2] = handle[2];
     head = (uint16_t)((head + 1u) % cap);
     if (used < cap) used++;
@@ -71,13 +72,13 @@ struct ObiRamHistory {
   }
 };
 
-// One sample as the exact CSV line the flash log stores -- "ep,imp,exp,pw\n", with an empty power field
-// when the reading was not available -- so the History page's parser never needs to know which of the two
-// a row came from. Returns what snprintf() returns (bytes that would have been written).
+// One sample as the exact CSV line the flash log stores -- "ep,imp,exp,pw,batt", with an empty power field
+// when the reading was not available and an empty battery field when it has not changed -- so the History
+// page's parser never needs to know which of the two a row came from. Returns what snprintf() returns.
 static inline int obi_ram_row(const ObiRamSample &s, char *out, size_t n) {
-  if (obi_na(s.pw))
-    return snprintf(out, n, "%lu,%lu,%lu,\n",
-                    (unsigned long)s.ep, (unsigned long)s.imp, (unsigned long)s.exp);
-  return snprintf(out, n, "%lu,%lu,%lu,%ld\n",
-                  (unsigned long)s.ep, (unsigned long)s.imp, (unsigned long)s.exp, (long)(int32_t)s.pw);
+  char pw[14], bt[8];
+  if (obi_na(s.pw)) pw[0] = 0; else snprintf(pw, sizeof pw, "%ld", (long)(int32_t)s.pw);
+  if (!s.batt) bt[0] = 0; else snprintf(bt, sizeof bt, "%u", (unsigned)s.batt);
+  return snprintf(out, n, "%lu,%lu,%lu,%s,%s\n",
+                  (unsigned long)s.ep, (unsigned long)s.imp, (unsigned long)s.exp, pw, bt);
 }

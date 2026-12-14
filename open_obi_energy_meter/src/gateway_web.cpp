@@ -1961,6 +1961,7 @@ static void handleDebugPage() { sendGzipHtml(server, DEBUG_HTML_GZ); }
 // resolveReaderPrice() below.
 static const float DEFAULT_PRICE_CENT = 31.0f, DEFAULT_EXPORT_CENT = 0.0f;
 static uint32_t hImp[HIST_SLOTS];       // last-logged import per reader slot
+static uint16_t hBatt[HIST_SLOTS];      // last-logged battery mV per slot (0 = never logged one)
 static uint32_t hLastMs[HIST_SLOTS];    // millis() of last sample append (0 = nothing logged yet)
 struct DailyState { uint32_t day = 0, imp = 0, exp = 0;
   uint32_t dayWh = 0, nightWh = 0;   // day/night 2-zone split so far (tariffMode==1), live by time-of-day --
@@ -2165,12 +2166,17 @@ static void appendLineCapped(const String &path, const char *line, size_t capByt
 // starts -- fitting as much of the CURRENT data as possible (fair-shared across however many readers there
 // are), rather than keeping a small fixed-size mirror continuously in sync on every single sample (wastes
 // the reserve with few readers, and writes flash twice as often for no benefit between updates).
-static void appendSample(const String &id, uint32_t ep, uint32_t imp, uint32_t exp, uint32_t pw) {
-  char line[80];
-  if (obi_na(pw)) snprintf(line, sizeof line, "%lu,%lu,%lu,\n",
-                           (unsigned long)ep, (unsigned long)imp, (unsigned long)exp);
-  else            snprintf(line, sizeof line, "%lu,%lu,%lu,%ld\n",   // power is signed (negative on feed-in)
-                           (unsigned long)ep, (unsigned long)imp, (unsigned long)exp, (long)(int32_t)pw);
+// batt: millivolts, or 0 to leave the field empty. The battery only creeps, so it is written only when it
+// has actually moved (see historyService) -- an unchanged row then costs one comma instead of five digits,
+// which keeps the retention of the raw log where it was while still recording the whole discharge curve.
+static void appendSample(const String &id, uint32_t ep, uint32_t imp, uint32_t exp, uint32_t pw,
+                          uint16_t batt) {
+  char line[80], pwBuf[14], btBuf[8];
+  if (obi_na(pw)) pwBuf[0] = 0;                                      // power is signed (negative on feed-in)
+  else snprintf(pwBuf, sizeof pwBuf, "%ld", (long)(int32_t)pw);
+  if (!batt) btBuf[0] = 0; else snprintf(btBuf, sizeof btBuf, "%u", (unsigned)batt);
+  snprintf(line, sizeof line, "%lu,%lu,%lu,%s,%s\n",
+           (unsigned long)ep, (unsigned long)imp, (unsigned long)exp, pwBuf, btBuf);
   appendLineCapped(fpS(id), line, sampleCapBytes(), sampleTrimBytes());
 }
 
@@ -2500,8 +2506,11 @@ static void historyService() {
     if (!firstLog && (now - hLastMs[i] < 30000)) continue;   // min 30 s spacing between samples
     if (!id.length()) id = hex(r.handle, 3);
     // exp, not r.export_ -- a void export must never leak its raw sentinel into the log
-    if (g_histMode == 0) appendSample(id, (uint32_t)tnow, r.import_, exp, r.power);
-    else                 g_ramHist.push(r.handle, (uint32_t)tnow, r.import_, exp, r.power);
+    // battery: only when it moved since the last row (and only a real reading, 0 = never reported)
+    uint16_t bt = (r.battery_mV && r.battery_mV != hBatt[i]) ? r.battery_mV : 0;
+    if (g_histMode == 0) appendSample(id, (uint32_t)tnow, r.import_, exp, r.power, bt);
+    else                 g_ramHist.push(r.handle, (uint32_t)tnow, r.import_, exp, r.power, bt);
+    if (bt) hBatt[i] = bt;
     hImp[i] = r.import_; hLastMs[i] = now;
   }
 }
@@ -3049,7 +3058,7 @@ static void handleHistoryCsv() {
       // silently omits the samples the page is showing (see g_histMode / ramSamplesCsv()).
       String s = g_fsOk ? fsRead(fpS(id)) : String();
       if (g_histMode != 0) s += ramSamplesCsv(id);
-      sendCsvRows(s, "date,epoch,import_wh,export_wh,power_w");
+      sendCsvRows(s, "date,epoch,import_wh,export_wh,power_w,battery_mv");
     }
   }
   server.sendContent("");                                 // terminate the chunked response
@@ -3072,7 +3081,7 @@ static void handleHistoryClear() {
     if (g_usingOtaHist) remove((String(OTA_HIST_TAIL_BASE) + "/s" + id).c_str());
     for (int i = 0; i < MAX_READERS; i++)
       if (readers[i].used && hex(readers[i].handle, 3) == id) {
-        hLastMs[i] = 0; hImp[i] = 0;
+        hLastMs[i] = 0; hImp[i] = 0; hBatt[i] = 0;
         hDaily[i] = {};
       }
   }

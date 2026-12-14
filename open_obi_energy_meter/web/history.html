@@ -91,7 +91,7 @@ let readers=[],cur=null;
 // instead of each chart picking its own amount to show. The full sample array is already fetched in one
 // /api/history call either way; this only limits what's rendered. Persisted per-browser.
 let rawHours=localStorage.getItem('obiRawHours')||'1';
-const C={imp:'#31d07a',exp:'#5aa9ff',day:'#e3b341',pow:'#f0616d',calc:'#3ddbd9',month:'#b48cff',year:'#e08a4f'};
+const C={imp:'#31d07a',exp:'#5aa9ff',day:'#e3b341',pow:'#f0616d',calc:'#3ddbd9',month:'#b48cff',year:'#e08a4f',batt:'#7ee081'};
 let lang=localStorage.getItem('obilang');if(lang!=='en'&&lang!=='de')lang=(navigator.language||'de').slice(0,2)==='de'?'de':'en';
 // number format for every kWh/W/€ value: independent of `lang` -- 0=auto (follow lang, historical
 // behavior), 1=force EU (1.234,56), 2=force US (1,234.56). Set from /api/status's num_fmt in boot() below
@@ -125,6 +125,7 @@ const T={
   cYearTbl:'Jahres-Tabelle',capYearTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Jahr.',thYear:'Jahr',
   cImp:'Zählerstand-Verlauf · Import (Bezug)',capImp:'Kumuliert aus dem Netz bezogener Strom (kWh) — der Hauptwert.',
   cExp:'Zählerstand-Verlauf · Export (Solar-Einspeisung)',capExp:'Kumuliert per Solar ins Netz eingespeister Strom (kWh) — eigene Skala.',
+  cBatt:'Batterie (V)',capBatt:'Batteriespannung des Readers über die Zeit — aus den Rohdaten, aufgezeichnet nur wenn sich der Wert ändert. Der Verlauf zeigt, wie schnell die Batterie fällt und wann ein Wechsel ansteht. Ältere Messpunkte (vor dieser Firmware) enthalten keinen Batteriewert.',legBatt:'Batterie V',
   cPow:'Leistungsverlauf (W)',capPow:'Momentanleistung über die Zeit — negative Werte bedeuten Einspeisung ins Netz. Die gestrichelte Linie ist die aus den Zählerstand-Änderungen (Import/Export) berechnete Durchschnittsleistung — nützlich wenn der Zähler falsche/unplausible Watt-Werte liefert (z. B. fehlerhafte 24-Bit-Vorzeichenerweiterung bei negativer Leistung).',
   legPow:'Leistung (Zähler)',legCalc:'Leistung berechnet (Import/Export)',
   cTbl:'Tages-Tabelle',capTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Tag.',
@@ -166,6 +167,7 @@ const T={
   cYearTbl:'Yearly table',capYearTbl:'Consumption (import), cost, feed-in (export) and earnings per year.',thYear:'Year',
   cImp:'Meter reading history · Import (consumption)',capImp:'Cumulative energy drawn from the grid (kWh) — the main value.',
   cExp:'Meter reading history · Export (solar feed-in)',capExp:'Cumulative solar energy fed into the grid (kWh) — own scale.',
+  cBatt:'Battery (V)',capBatt:'The reader\'s battery voltage over time -- from the raw samples, recorded only when the value changes. The curve shows how fast it is dropping and when a change is due. Samples taken before this firmware carry no battery value.',legBatt:'Battery V',
   cPow:'Power history (W)',capPow:'Instantaneous power over time — negative values mean feeding into the grid. The dashed line is the average power calculated from the import/export counter changes — useful when the meter reports wrong/implausible power values (e.g. broken 24-bit sign extension for negative power).',
   legPow:'Power (meter)',legCalc:'Power calculated (import/export)',
   cTbl:'Daily table',capTbl:'Consumption (import), cost, feed-in (export) and earnings per day.',
@@ -505,7 +507,15 @@ async function load(silent){
  // cumulative kWh — two separate charts, each with its own scale (export is far smaller than import,
  // so a shared axis would flatten it to the baseline). Import = grid draw (main value), Export = solar feed-in.
  if(anyImp){
-  let sImp={name:'Import',color:C.imp,pts:S.filter(s=>s[0]>=rCutoff).map(s=>[s[0],s[1]/1000])};
+  // battery curve: only the samples that actually carry a value (the field is written on change only,
+ // and rows from before this feature have no 5th column at all)
+ { let bp=S.filter(s=>s[0]>=rCutoff&&s[4]!=null&&s[4]>0).map(s=>[s[0],s[4]/1000]);
+   if(bp.length>1){
+    html+='<div class=card><h2>'+t('cBatt')+'</h2><p class=cap>'+t('capBatt')+'</p>'+
+     lineChart([{name:t('legBatt'),color:C.batt,pts:bp}],'V')+
+     '<div class=legend><span><i style="background:'+C.batt+'"></i>'+t('legBatt')+'</span></div></div>';
+   } }
+ let sImp={name:'Import',color:C.imp,pts:S.filter(s=>s[0]>=rCutoff).map(s=>[s[0],s[1]/1000])};
   html+='<div class=card><h2>'+t('cImp')+'</h2><p class=cap>'+t('capImp')+'</p>'+lineChart([sImp],'kWh')+
    '<div class=legend><span><i style="background:'+C.imp+'"></i>Import kWh</span></div></div>';
  }
