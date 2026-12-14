@@ -197,6 +197,7 @@ const T={
  de:{sub:'869,5 MHz · SF7 · liest deine Zähler direkt',wifi:'WLAN',mqtt:'MQTT',radio:'Funk',readers:'Reader',
   offline:'offline',fw:'Firmware',batt:'Batterie',opt:'Sensor',active:'aktiv',nosig:'kein Signal',
   imp:'Bezug',exp:'Einspeisung',pow:'Leistung',seen:'Zuletzt',before:'vor',setiv:'Intervall setzen',sec:'Sek.',
+  twh:'Heute',teur:'Kosten heute',mwh:'Monat',meur:'Kosten Monat',
   bedit:'Reihenfolge und Ansicht bearbeiten',bdone:'Bearbeiten beenden',breset:'Zurücksetzen',bhide:'ausblenden',bshow:'einblenden',bdrag:'ziehen zum Sortieren',
   boxsaveerr:'Layout konnte nicht gespeichert werden (Gateway nicht erreichbar) — bitte erneut versuchen.',
   del:'Reader löschen',delq:'Reader %i löschen und Binding entfernen?\n\nEr taucht beim nächsten Empfang wieder auf — dann ausgegraut (nicht gebunden).',
@@ -230,6 +231,7 @@ const T={
  en:{sub:'869.5 MHz · SF7 · reading your meters directly',wifi:'WiFi',mqtt:'MQTT',radio:'Radio',readers:'Readers',
   offline:'offline',fw:'Firmware',batt:'Battery',opt:'Sensor',active:'active',nosig:'no signal',
   imp:'Import',exp:'Export',pow:'Power',seen:'Last seen',before:'',setiv:'Set interval',sec:'sec',
+  twh:'Today',teur:'Cost today',mwh:'Month',meur:'Cost month',
   bedit:'Edit boxes',bdone:'Finish editing',breset:'Reset',bhide:'hide',bshow:'show',bdrag:'drag to reorder',
   boxsaveerr:'Could not save the layout (gateway unreachable) — please try again.',
   del:'Delete reader',delq:'Delete reader %i and remove its binding?\n\nIt reappears greyed (unbound) on the next reception.',
@@ -380,7 +382,14 @@ async function tick(){try{
 }catch(e){}}
 // ---- dashboard metric boxes: order + visibility, editable per reader, persisted server-side (NVS) ----
 let editId=null;                           // reader whose card is in the unified edit mode (name + boxes); only one at a time
-const BOXES=['imp','exp','pow','batt','opt','seen'];   // canonical order + the only valid box keys
+const BOXES=['imp','exp','pow','batt','opt','seen','twh','teur','mwh','meur'];   // canonical order + the only valid box keys
+// Tiles that stay OFF until someone switches them on per reader (behind the pencil): the energy/cost
+// summaries are useful but not what most people want on every card by default.
+const BOXES_OFF=['twh','teur','mwh','meur'];
+// same locale-aware formatting as valE() above, but 2 decimals -- a daily/monthly total does not need 3
+const nf2=v=>v.toLocaleString(numLoc(),{minimumFractionDigits:2,maximumFractionDigits:2});
+const valWh=v=>v==null?`<span class="v na">–</span>`:`<span class="v">${nf2(v/1000)} <small>kWh</small></span>`;
+const valEur=v=>v==null?`<span class="v na">–</span>`:`<span class="v euro">${nf2(v)} <small>€</small></span>`;
 function boxInner(k,r){                     // the label + value markup for one box (was inline in card())
  if(k=='imp') return `<div class="l">${L.imp}</div>${valE(r.import)}`;
  if(k=='exp') return `<div class="l">${L.exp}</div>${valE(r.export)}`;
@@ -390,6 +399,11 @@ function boxInner(k,r){                     // the label + value markup for one 
  if(k=='opt'){const sens=r.infrared?`<span class="dot on"></span>${L.active}`:`<span class="dot idle"></span>${L.nosig}`;
   return `<div class="l">${L.opt}</div><span class="v" style="font-size:13px">${sens}</span>`;}
  if(k=='seen') return `<div class="l">${L.seen}</div><span class="v">${L.before} ${r.age_s}s</span>`;
+ // today / month to date -- null until the gateway has a synced clock and a start-of-day baseline
+ if(k=='twh')  return `<div class="l">${L.twh}</div>${valWh(r.today_wh)}`;
+ if(k=='mwh')  return `<div class="l">${L.mwh}</div>${valWh(r.month_wh)}`;
+ if(k=='teur') return `<div class="l">${L.teur}</div>${valEur(r.today_cost)}`;
+ if(k=='meur') return `<div class="l">${L.meur}</div>${valEur(r.month_cost)}`;
  return '';
 }
 // Parse r.boxcfg ("imp,-exp,pow,…") -> [{key,vis}]. Unknown/dup keys dropped; any missing box appended visible
@@ -399,7 +413,8 @@ function boxOrder(r){
  (r.boxcfg||'').split(',').forEach(t=>{t=t.trim();if(!t)return;
   const vis=t[0]!=='-',key=vis?t:t.slice(1);
   if(BOXES.includes(key)&&!seen[key]){seen[key]=1;out.push({key,vis});}});
- BOXES.forEach(key=>{if(!seen[key])out.push({key,vis:true});});
+ // a key the stored layout does not mention yet: visible, unless it is one of the opt-in tiles
+ BOXES.forEach(key=>{if(!seen[key])out.push({key,vis:!BOXES_OFF.includes(key)});});
  return out;
 }
 function mxHtml(r){

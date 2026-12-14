@@ -355,6 +355,9 @@ static String uuidStr(const uint8_t *u) {
   return hex(u, 4) + "-" + hex(u + 4, 2) + "-" + hex(u + 6, 2) + "-" + hex(u + 8, 2) + "-" + hex(u + 10, 6);
 }
 static const char *typeName(uint8_t t) { return t == 0x11 ? "outlet" : "meter"; }
+static bool readerTodayStats(int slot, const Reader &r, float &todayWh, float &todayExpWh,
+                              float &todayCostEur, float &todayEarnEur);   // fwd: "today so far" per reader
+static bool readerMonthStats(int slot, const String &id, const Reader &r, float &wh, float &cost);  // fwd
 // Everything currently wrong with a live reader, by the shared rule in reader_status.h -- the one place
 // the dashboard, /api/readers and MQTT all take their verdict from. Note this is a different (slower,
 // calmer) question than readerOnline() further down, which drives Home Assistant's availability flag.
@@ -422,6 +425,16 @@ static String readersJson() {
     j += ",\"import\":" + jnum(r.import_) + ",\"export\":" + jnum(r.export_) + ",\"power\":" + jnumS(r.power);
     j += ",\"power_calc\":" + jnumS(r.calcPower);
     j += ",\"has_data\":" + String(r.haveData ? "true" : "false");
+    // today / month to date, for the optional dashboard tiles -- null until the clock is synced and a
+    // start-of-day baseline exists (see readerTodayStats/readerMonthStats)
+    { float tWh, tExp, tCost, tEarn;
+      if (readerTodayStats(order[k], r, tWh, tExp, tCost, tEarn))
+        j += ",\"today_wh\":" + String((uint32_t)tWh) + ",\"today_cost\":" + String(tCost, 3);
+      else j += ",\"today_wh\":null,\"today_cost\":null";
+      float mWh, mCost;
+      if (readerMonthStats(order[k], hex(r.handle, 3), r, mWh, mCost))
+        j += ",\"month_wh\":" + String((uint32_t)mWh) + ",\"month_cost\":" + String(mCost, 3);
+      else j += ",\"month_wh\":null,\"month_cost\":null"; }
     j += ",\"bootloader\":" + String(r.inBootloader ? "true" : "false");
     j += ",\"age_s\":" + String(age);
     j += ",\"interval\":" + String(r.setInterval);
@@ -2457,6 +2470,86 @@ static bool readerTodayStats(int slot, const Reader &r, float &todayWh, float &t
     todayCostEur = (todayWh / 1000.0f) * (price / 100.0f);
   }
   todayEarnEur = (todayExpWh / 1000.0f) * (exportCent / 100.0f);
+  return true;
+}
+
+// Month to date per reader: the stored daily rows carry each day's energy already split by tariff zone, so
+// the month's cost can be summed exactly rather than estimated from one average price. Only the days
+// BEFORE today are summed and cached -- that part cannot change any more -- and today's live figure is
+// added on every call, which keeps the dashboard's 2-second poll off the flash entirely except on the
+// first call of each day.
+struct MonthCache {
+  uint32_t upToDay = 0;    // localDayStart of the day the cached sum ENDS before (0 = nothing cached)
+  float    wh = 0, cost = 0;
+};
+static MonthCache hMonth[HIST_SLOTS];
+
+static uint32_t localMonthStart(time_t ep) {
+  struct tm lt;
+  localtime_r(&ep, &lt);
+  lt.tm_mday = 1; lt.tm_hour = 0; lt.tm_min = 0; lt.tm_sec = 0;
+  return (uint32_t)mktime(&lt);
+}
+
+// The cost of one stored day from its zone split, by the reader's CURRENT prices -- the split is what the
+// day was actually metered as (same as the History page does it). Only meaningful with a tariff mode on;
+// without one the caller prices the counter delta directly.
+static float dayRowCost(const Reader &r, uint32_t dayWh, uint32_t nightWh,
+                         uint32_t htWh, uint32_t stWh, uint32_t ntWh) {
+  float price = r.priceCentOverride >= 0 ? r.priceCentOverride : DEFAULT_PRICE_CENT;
+  if (r.tariffMode == 2) {
+    float ht = r.htPriceCent >= 0 ? r.htPriceCent : price;
+    float nt = r.ntPriceCent >= 0 ? r.ntPriceCent : price;
+    return (htWh / 1000.0f) * (ht / 100.0f) + (stWh / 1000.0f) * (price / 100.0f) +
+           (ntWh / 1000.0f) * (nt / 100.0f);
+  }
+  if (r.tariffMode == 1) {
+    float np = r.nightPriceCent >= 0 ? r.nightPriceCent : price;
+    return (dayWh / 1000.0f) * (price / 100.0f) + (nightWh / 1000.0f) * (np / 100.0f);
+  }
+  return ((dayWh + nightWh + htWh + stWh + ntWh) / 1000.0f) * (price / 100.0f);
+}
+
+static bool readerMonthStats(int slot, const String &id, const Reader &r, float &wh, float &cost) {
+  if (!timeValid()) return false;
+  time_t now = time(nullptr);
+  uint32_t today = localDayStart(now), monthStart = localMonthStart(now);
+  MonthCache &mc = hMonth[slot];
+  if (mc.upToDay != today) {           // first call of a new day (or after a reboot): re-sum the month
+    mc.wh = 0; mc.cost = 0;
+    String all = g_fsOk ? fsRead(fpD(id)) : String();
+    int i = 0, n = (int)all.length();
+    unsigned long prevImp = 0;
+    bool havePrev = false;
+    while (i < n) {
+      int nl = all.indexOf('\n', i);
+      if (nl < 0) nl = n;
+      unsigned long d = 0, im = 0, ex = 0, dw = 0, nw = 0, hw = 0, sw = 0, tw = 0;
+      int got = sscanf(all.substring(i, nl).c_str(), "%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu",
+                       &d, &im, &ex, &dw, &nw, &hw, &sw, &tw);
+      i = nl + 1;
+      if (got < 3) continue;
+      // A day's ENERGY is the counter delta to the day before it -- not the sum of the zone split, which
+      // only accumulates while the gateway is running and therefore comes up short after a mid-day restart.
+      // Same arithmetic as the History page, so the dashboard tile and that page cannot disagree. The row
+      // before the month supplies the baseline for its first day, which is why every row is parsed.
+      if (havePrev && (uint32_t)d >= monthStart && (uint32_t)d < today) {
+        float delta = im > prevImp ? (float)(im - prevImp) : 0.0f;
+        mc.wh += delta;
+        // ...and the COST comes from the stored zone split where a tariff is configured, exactly as the
+        // page does it; without one it is the delta at the flat price.
+        mc.cost += (r.tariffMode == 1 || r.tariffMode == 2)
+                     ? dayRowCost(r, (uint32_t)dw, (uint32_t)nw, (uint32_t)hw, (uint32_t)sw, (uint32_t)tw)
+                     : (delta / 1000.0f) * ((r.priceCentOverride >= 0 ? r.priceCentOverride
+                                                                      : DEFAULT_PRICE_CENT) / 100.0f);
+      }
+      prevImp = im; havePrev = true;
+    }
+    mc.upToDay = today;
+  }
+  wh = mc.wh; cost = mc.cost;
+  float tWh, tExp, tCost, tEarn;       // ...plus what today has brought so far
+  if (readerTodayStats(slot, r, tWh, tExp, tCost, tEarn)) { wh += tWh; cost += tCost; }
   return true;
 }
 
