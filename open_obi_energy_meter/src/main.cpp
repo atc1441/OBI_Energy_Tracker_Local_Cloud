@@ -1329,7 +1329,7 @@ static void handleRx() {
             r->import_ = nImport; r->export_ = nExport; r->power = powerSane ? nPower : 0x7FFFFFFF;
             bthome_capture(*r);
             if (newBaseline) {   // don't let calcPower average across the jump -- restart its window here
-              r->calcAnchorImport = nImport; r->calcAnchorExport = nExport;
+              r->calcAnchorImport = nImport; r->calcAnchorExport = obi_na(nExport) ? 0 : nExport;
               r->calcAnchorMs = nowMs; r->haveCalcAnchor = true;
             }
           }
@@ -1350,26 +1350,32 @@ static void handleRx() {
           // case. The next real counter tick is then averaged over the full elapsed time instead of over the
           // short gap since a zero-delta sample, avoiding artificial multi-kW spikes in MQTT/Home Assistant.
           static const uint32_t CALC_POWER_WINDOW_MS = 60000UL;
-          if (!r->haveCalcAnchor || obi_na(r->import_) || obi_na(r->export_)) {
-            if (!obi_na(r->import_) && !obi_na(r->export_)) {
-              r->calcAnchorImport = r->import_; r->calcAnchorExport = r->export_;
+          // A missing EXPORT counter must not block this. An import-only meter (e.g. the DZG WS7412, see
+          // issue #34) never reports one, and some of those cannot report power either -- there the
+          // calculated power is the only power value that exists at all, so requiring both counters left
+          // MQTT/HA and the EcoTracker emulation with nothing (issue #130). Treated as 0 here, exactly as
+          // the History page's own client-side calculation has always done. Only import has to be real.
+          uint32_t expNow = obi_na(r->export_) ? 0 : r->export_;
+          if (!r->haveCalcAnchor || obi_na(r->import_)) {
+            if (!obi_na(r->import_)) {
+              r->calcAnchorImport = r->import_; r->calcAnchorExport = expNow;
               r->calcAnchorMs = nowMs; r->haveCalcAnchor = true;
             }
             r->calcPower = 0x7FFFFFFF;
           } else {
             uint32_t dtMs = nowMs - r->calcAnchorMs;
             int64_t dImp = (int64_t)r->import_ - (int64_t)r->calcAnchorImport;
-            int64_t dExp = (int64_t)r->export_ - (int64_t)r->calcAnchorExport;
+            int64_t dExp = (int64_t)expNow - (int64_t)r->calcAnchorExport;
             // counters only ever increase; a negative delta means a reset/rollover -> restart the window
             // here. also restart (rather than average over) absurd gaps -- reboot, long silence.
             if (dImp < 0 || dExp < 0 || dtMs >= 3600000UL) {
-              r->calcAnchorImport = r->import_; r->calcAnchorExport = r->export_;
+              r->calcAnchorImport = r->import_; r->calcAnchorExport = expNow;
               r->calcAnchorMs = nowMs;
               r->calcPower = 0x7FFFFFFF;
             } else if (dtMs >= CALC_POWER_WINDOW_MS && (dImp != 0 || dExp != 0)) {
               double w = (double)(dImp - dExp) * 3600000.0 / (double)dtMs;
               r->calcPower = (uint32_t)(int32_t)lround(w);
-              r->calcAnchorImport = r->import_; r->calcAnchorExport = r->export_;
+              r->calcAnchorImport = r->import_; r->calcAnchorExport = expNow;
               r->calcAnchorMs = nowMs;
             }
             // else: window not full yet OR counters unchanged -- keep the previous calcPower and anchor
