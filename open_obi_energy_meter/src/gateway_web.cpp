@@ -135,6 +135,17 @@ static bool g_hideUnbound = false;                           // dashboard: hide 
 // In both reduced modes the History page's sample charts come from an in-RAM ring (hist_ram.h) instead of
 // flash. The ring is allocated only while the mode is not 0, so a default gateway pays no heap for it.
 static uint8_t g_histMode = 0;
+
+// How often a history write has failed since boot, and what the last one was. Published in /api/status
+// (hist_fs.write_fails / write_err) so a hole in the history can be recognised as a failed write instead
+// of looking like a reader that went quiet -- see issue #131, where 6.6 h went missing with nothing said.
+static uint32_t g_histWriteFails = 0;
+static String   g_histWriteErr;
+static void histWriteFail(const String &path, const char *what) {
+  g_histWriteFails++;
+  g_histWriteErr = String(what) + " (" + path + ")";
+  Serial.printf("[hist] %s\n", g_histWriteErr.c_str());
+}
 static ObiRamHistory g_ramHist;
 #define HIST_RAM_CAP 512            // ~10 KB of heap; at the 30 s minimum spacing that is ~4 h for one reader
 #define HIST_RAM_HEAP_FLOOR 60000   // never take the ring's memory out of what TLS/OTA needs to stay healthy
@@ -536,6 +547,8 @@ static String statusJson() {
          ",\"backend\":" + jstr(g_usingOtaHist ? "ota" : "userdata") +
          ",\"total\":" + String((uint32_t)ht) + ",\"used\":" + String((uint32_t)hu) +
          ",\"daily_total\":" + String((uint32_t)dt) + ",\"daily_used\":" + String((uint32_t)du) +
+         ",\"write_fails\":" + String(g_histWriteFails) +            // failed history writes since boot
+         ",\"write_err\":" + jstr(g_histWriteErr.c_str()) +          // "" while nothing has failed
          ",\"mode\":" + String(g_histMode) +                        // 0 full, 1 daily only, 2 off
          ",\"ram\":" + String(g_ramHist.count()) +                  // samples currently held in RAM
          ",\"ram_cap\":" + String(g_ramHist.active() ? HIST_RAM_CAP : 0) + "}"; }
@@ -2042,12 +2055,20 @@ static void handleHistSlotRelease() {
 static String fpS(const String &id) { return g_rawBase + "/s" + id; }
 static String fpD(const String &id) { return g_dailyBase + "/d" + id; }
 
-static String fsRead(const String &path) {
+// Read a whole file. `complete` (when asked for) says whether it really is the whole file: String::concat
+// returns false once the heap can no longer grow the buffer, and a caller that writes the result back
+// would then TRUNCATE the file mid-line -- the torn row in issue #131. Callers that only display data can
+// live with a short read; appendLineCapped() must not.
+static String fsRead(const String &path, bool *complete = nullptr) {
+  if (complete) *complete = false;
   FILE *f = fopen(path.c_str(), "rb");
   if (!f) return String();
-  String s; char buf[512]; size_t n;
-  while ((n = fread(buf, 1, sizeof buf, f)) > 0) s.concat(buf, n);
+  String s; char buf[512]; size_t n; bool grew = true;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+    if (!s.concat(buf, n)) { grew = false; break; }
+  bool whole = grew && !ferror(f) && feof(f);
   fclose(f);
+  if (complete) *complete = whole;
   return s;
 }
 static bool fsWrite(const String &path, const String &data) {
@@ -2068,16 +2089,33 @@ static size_t sampleTrimBytes() { return g_usingOtaHist ? 25000 : 5000; }
 // Append one line to `path`, then keep it bounded to capBytes (trim to trimBytes, snapped to a line
 // boundary).
 static void appendLineCapped(const String &path, const char *line, size_t capBytes, size_t trimBytes) {
+  // A previous append that died halfway leaves the file without its closing newline, and the next sample
+  // would be glued onto that stump -- which is how issue #131's merged row came about. Start a new line
+  // instead, so one lost write costs one row rather than corrupting the next one too.
+  bool needNl = false;
+  { FILE *r = fopen(path.c_str(), "rb");
+    if (r) {
+      if (fseek(r, 0, SEEK_END) == 0 && ftell(r) > 0 && fseek(r, -1, SEEK_END) == 0) {
+        int c = fgetc(r);
+        needNl = (c != '\n' && c != EOF);
+      }
+      fclose(r);
+    } }
   FILE *f = fopen(path.c_str(), "a");
-  if (!f) return;
-  fputs(line, f);
+  if (!f) { histWriteFail(path, "cannot open for append"); return; }
+  bool ok = true;
+  if (needNl && fputc('\n', f) == EOF) ok = false;
+  if (ok && fputs(line, f) == EOF) ok = false;
   long sz = ftell(f);
-  fclose(f);
+  if (fclose(f) != 0) ok = false;        // LittleFS commits on close: a full or failing store shows up here
+  if (!ok) { histWriteFail(path, "write failed"); return; }
   if (sz > (long)capBytes) {
-    String all = fsRead(path);
+    bool complete = false;
+    String all = fsRead(path, &complete);
+    if (!complete) { histWriteFail(path, "cannot read back for trimming (low heap?)"); return; }
     int cut = (int)all.length() - (int)trimBytes;
     int nl  = all.indexOf('\n', cut > 0 ? cut : 0);
-    if (nl >= 0) fsWrite(path, all.substring(nl + 1));
+    if (nl >= 0 && !fsWrite(path, all.substring(nl + 1))) histWriteFail(path, "trim write failed");
   }
 }
 
