@@ -29,8 +29,8 @@ header a{color:var(--accent);text-decoration:none;font-size:13px;white-space:now
 .langtog{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .langtog button{border:0;border-radius:0;padding:8px 10px;font-size:12px;font-weight:600;background:var(--panel2);color:var(--dim)}
 .langtog button.on{background:var(--accent2);color:#fff}
-#expTog{font-size:12px;font-weight:600;color:var(--dim)}
-#expTog.off{opacity:.55}
+#expTog,#impTog{font-size:12px;font-weight:600;color:var(--dim)}
+#expTog.off,#impTog.off{opacity:.55}
 .euro{color:var(--amber)}
 .chart{width:100%;height:auto;display:block;touch-action:pan-y}
 .legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:9px;font-size:12px;color:var(--dim)}
@@ -76,7 +76,7 @@ input[type=number]{font-size:14px;background:var(--panel2);color:var(--txt);bord
 <span class=sp></span>
 <span id=pbox class=pricebox>💶<input id=price type=number step=1 min=0><small>ct/kWh</small><span id=psaved></span></span>
 <span id=ebox class=pricebox>☀️<input id=eprice type=number step=1 min=0><small>ct/kWh</small><span id=esaved></span></span>
-<button id=expTog></button>
+<button id=impTog></button><button id=expTog></button>
 <span id=fsstat class=dllabel></span>
 <a href="/">← dashboard</a>
 </header>
@@ -135,6 +135,8 @@ const T={
   thTime:'Zeit',thPow:'Leistung W',thPowCalc:'Ø Leistung W (berechnet)',thImpK:'Import kWh',thDelta:'Δ Import kWh',thExpK:'Export kWh',thDeltaExp:'Δ Export kWh',
   fewPts:'zu wenige Messpunkte für einen Verlauf',noDay:'noch keine Tageswerte — bitte etwas Zeit sammeln',
   clearC:r=>'Gespeicherte Historie für '+r+' löschen?',
+  impTogOn:'📥 Bezug sichtbar',impTogOff:'📥 Bezug ausgeblendet',
+  impTogT:'Bezugs-/Verbrauchsansichten für diesen Reader ein-/ausblenden — für reine Einspeise-Zähler. Nur die Anzeige auf diesem Gerät, ändert nichts an der Erfassung oder anderen Anzeigen (z. B. MQTT).',
   expTogOn:'📤 Export sichtbar',expTogOff:'📤 Export ausgeblendet',
   expTogT:'Export-/Einspeisungsansichten für diesen Reader ein-/ausblenden — nur die Anzeige auf diesem Gerät, ändert nichts an der Erfassung oder anderen Anzeigen (z. B. MQTT).'},
  en:{reload:'reload',dlLabel:'Export:',dlRawT:'Download raw samples as CSV',dlDailyT:'Download daily values as CSV',clearT:"clear this reader's history",fsFreeT:'Free space for all readers\' history data (see /debug for details)',fsRaw:'raw data',fsDaily:'daily values',fsModeDaily:'history: daily rows only',fsModeOff:'history: storage off',fsRamN:'samples in RAM',fsNoRam:'no RAM buffer',priceT:'Electricity price – applies only to the currently selected reader',priceTexp:'Feed-in tariff – applies only to the currently selected reader',
@@ -174,6 +176,8 @@ const T={
   thTime:'Time',thPow:'Power W',thPowCalc:'Avg power W (calc)',thImpK:'Import kWh',thDelta:'Δ import kWh',thExpK:'Export kWh',thDeltaExp:'Δ export kWh',
   fewPts:'too few samples for a trend',noDay:'no daily values yet — please let it collect data',
   clearC:r=>'Delete stored history for '+r+'?',
+  impTogOn:'📥 Import shown',impTogOff:'📥 Import hidden',
+  impTogT:"Show/hide import & consumption views for this reader -- for feed-in-only meters. Only changes this device's display, not data collection or other views (e.g. MQTT).",
   expTogOn:'📤 Export shown',expTogOff:'📤 Export hidden',
   expTogT:"Show/hide export & feed-in views for this reader — only changes this device's display, not data collection or other views (e.g. MQTT)."}
 };
@@ -188,9 +192,9 @@ const dmy=ep=>{const d=D(ep);return lang==='de'?p2(d.getDate())+'.'+p2(d.getMont
 const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 function applyLang(){document.documentElement.lang=lang;
  $('rf').title=t('reload');$('dllabel').textContent=t('dlLabel');$('dlraw').title=t('dlRawT');$('dldaily').title=t('dlDailyT');$('clr').title=t('clearT');$('pbox').title=t('priceT');$('ebox').title=t('priceTexp');
- $('rangebox').title=t('rangeTip');$('expTog').title=t('expTogT');
+ $('rangebox').title=t('rangeTip');$('expTog').title=t('expTogT');$('impTog').title=t('impTogT');
  document.querySelectorAll('.langtog button').forEach(b=>b.classList.toggle('on',b.dataset.l===lang));
- updateExpTog();}
+ updateExpTog();updateImpTog();}
 document.querySelectorAll('.langtog button').forEach(b=>b.onclick=()=>{lang=b.dataset.l;localStorage.setItem('obilang',lang);applyLang();if(cur)load();});
 // Purely a per-browser display preference for readers without feed-in (e.g. no PV) -- localStorage only, keyed
 // per reader so it travels with reader selection. Never touches the gateway: doesn't call any API, doesn't
@@ -202,6 +206,15 @@ function updateExpTog(){const h=isExpHidden(cur);$('expTog').textContent=t(h?'ex
 $('expTog').onclick=()=>{if(!cur)return;
  if(isExpHidden(cur))localStorage.removeItem(expHideKey(cur));else localStorage.setItem(expHideKey(cur),'1');
  updateExpTog();load();};
+// The same for the import side, for a meter that only ever feeds in (issue #133). Also per browser, also
+// display-only: everything import-related below renders behind `anyImp`, exactly as the export views do
+// behind `anyExp`.
+const impHideKey=id=>'obiHideImp_'+id;
+const isImpHidden=id=>!!id&&localStorage.getItem(impHideKey(id))==='1';
+function updateImpTog(){const h=isImpHidden(cur);$('impTog').textContent=t(h?'impTogOff':'impTogOn');$('impTog').classList.toggle('off',h);}
+$('impTog').onclick=()=>{if(!cur)return;
+ if(isImpHidden(cur))localStorage.removeItem(impHideKey(cur));else localStorage.setItem(impHideKey(cur),'1');
+ updateImpTog();load();};
 
 // ---- inline SVG line chart: series=[{name,color,pts:[[xEpoch,y]...]}] ----
 function lineChart(series,unit,zeroLine){
@@ -424,6 +437,7 @@ async function load(silent){
  // per-reader hide toggle in here (rather than threading it through each call site separately) makes it
  // behave exactly like "this reader has no feed-in data", with zero effect on the underlying data/API calls.
  let anyExp=(S.some(s=>s[2]>0)||days.some(d=>d.exp>0))&&!isExpHidden(cur);
+ let anyImp=!isImpHidden(cur);   // import always exists; this is purely the display switch
  let today=null,todayExp=null,todayCost=null;
  if(days.length>=2&&dayKey(days[days.length-1].ep)===dayKey(h.now)){
   const base=days[days.length-2];                               // counter at the start of today (yesterday's close)
@@ -435,10 +449,10 @@ async function load(silent){
  if(today==null&&S.length){let tk=dayKey(h.now),td=S.filter(s=>dayKey(s[0])===tk);   // first-day fallback
   if(td.length>=2){today=Math.max(0,(td[td.length-1][1]-td[0][1])/1000);todayExp=Math.max(0,(td[td.length-1][2]-td[0][2])/1000);todayCost=today*eur;}}
  html+='<div class=kpis>'+
-  `<div class=kpi><div class=v>${nf(totImp,2)}</div><div class=l>${t('kImp')}</div></div>`+
+  (anyImp?`<div class=kpi><div class=v>${nf(totImp,2)}</div><div class=l>${t('kImp')}</div></div>`:'')+
   (isExpHidden(cur)?'':`<div class=kpi><div class="v neg">${nf(totExp,2)}</div><div class=l>${t('kExp')}</div></div>`)+
-  `<div class=kpi><div class=v>${today==null?'—':nf(today,2)}</div><div class=l>${t('kToday')}</div></div>`+
-  (eur>0?`<div class=kpi><div class="v euro">${todayCost==null?'—':nf(todayCost,2)+' €'}</div><div class=l>${t('kCost')(tariffMode===2?nf(htPrice,2)+'/'+nf(price,2)+'/'+nf(ntPrice,2):nightOn?nf(price,2)+'/'+nf(nightPrice,2):nf(price,2))}</div></div>`:'')+
+  (anyImp?`<div class=kpi><div class=v>${today==null?'—':nf(today,2)}</div><div class=l>${t('kToday')}</div></div>`:'')+
+  (anyImp&&eur>0?`<div class=kpi><div class="v euro">${todayCost==null?'—':nf(todayCost,2)+' €'}</div><div class=l>${t('kCost')(tariffMode===2?nf(htPrice,2)+'/'+nf(price,2)+'/'+nf(ntPrice,2):nightOn?nf(price,2)+'/'+nf(nightPrice,2):nf(price,2))}</div></div>`:'')+
   (anyExp?`<div class=kpi><div class="v neg">${todayExp==null?'—':nf(todayExp,2)}</div><div class=l>${t('kTodayExp')}</div></div>`:'')+
   (anyExp&&eeur>0?`<div class=kpi><div class="v euro">${todayExp==null?'—':nf(todayExp*eeur,2)+' €'}</div><div class=l>${t('kEarn')(nf(eprice,2))}</div></div>`:'')+
  '</div>';
@@ -459,9 +473,9 @@ async function load(silent){
  // years of history; years are left uncapped since there will realistically only ever be a handful.
  function periodTable(rows,labelFn,titleKey,capKey,thKey){
   if(!rows.length)return '';
-  const showCost=eur>0,showExp=anyExp,showEarn=anyExp&&eeur>0;
-  let head='<th>'+t(thKey)+'</th><th>'+t('thCons')+'</th>'+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'');
-  let trows=rows.slice().reverse().map(r=>'<tr><td>'+labelFn(r.ep)+'</td><td class="mono pos">'+nf(r.imp,2)+'</td>'+(showCost?'<td class="mono euro">'+nf(r.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(r.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(r.exp*eeur,2)+' €</td>':'')+'</tr>').join('');
+  const showImp=anyImp,showCost=anyImp&&eur>0,showExp=anyExp,showEarn=anyExp&&eeur>0;
+  let head='<th>'+t(thKey)+'</th>'+(showImp?'<th>'+t('thCons')+'</th>':'')+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'');
+  let trows=rows.slice().reverse().map(r=>'<tr><td>'+labelFn(r.ep)+'</td>'+(showImp?'<td class="mono pos">'+nf(r.imp,2)+'</td>':'')+(showCost?'<td class="mono euro">'+nf(r.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(r.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(r.exp*eeur,2)+' €</td>':'')+'</tr>').join('');
   return '<div class=card><h2>'+t(titleKey)+'</h2><p class=cap>'+t(capKey)+'</p><div class=twrap><table><thead><tr>'+head+'</tr></thead><tbody>'+trows+'</tbody></table></div></div>';
  }
  // field: 'imp' or 'exp' -- price: the matching €/kWh rate (eur for import, eeur for export) so the value
@@ -478,21 +492,23 @@ async function load(silent){
  let monthRows=bucketBy(ep=>{const d=D(ep);return d.getFullYear()*12+d.getMonth();}).slice(-36);
  // year: too few data points for a bar chart to add anything -- the table alone is enough
  html+=periodTable(yearRows,yr,'cYear','capYear','thYear');
- html+=periodChart(monthRows,my,'cMonth','capMonth',C.month,'imp',eur,'cost');
+ if(anyImp)html+=periodChart(monthRows,my,'cMonth','capMonth',C.month,'imp',eur,'cost');
  if(anyExp)html+=periodChart(monthRows,my,'cMonthExp','capMonthExp',C.exp,'exp',eeur,null);
  html+=periodTable(monthRows,my,'cMonthTbl','capMonthTbl','thMonth');
  // daily consumption bar chart — each bar labelled with its kWh amount; the € cost line (blended day/night
  // when that tariff is on) only when a price is set
- let barsC=cons.slice(-31).map(c=>({label:dm(c.ep),value:c.imp,vlab:eur>0?[fmtK(c.imp),nf(c.cost,2)+' €']:[fmtK(c.imp)]}));
- html+='<div class=card><h2>'+t('cDay')+'</h2><p class=cap>'+t('capDay')+'</p>'+barChart(barsC,'kWh',C.day)+'</div>';
+ if(anyImp){let barsC=cons.slice(-31).map(c=>({label:dm(c.ep),value:c.imp,vlab:eur>0?[fmtK(c.imp),nf(c.cost,2)+' €']:[fmtK(c.imp)]}));
+  html+='<div class=card><h2>'+t('cDay')+'</h2><p class=cap>'+t('capDay')+'</p>'+barChart(barsC,'kWh',C.day)+'</div>';}
  // feed-in per day (own chart + scale, only when there is any solar export) — € earnings line only when a feed-in tariff is set
  if(anyExp&&cons.some(c=>c.exp>0)){let barsE=cons.slice(-31).map(c=>({label:dm(c.ep),value:c.exp,vlab:eeur>0?[fmtK(c.exp),nf(c.exp*eeur,2)+' €']:[fmtK(c.exp)]}));
   html+='<div class=card><h2>'+t('cDayExp')+'</h2><p class=cap>'+t('capDayExp')+'</p>'+barChart(barsE,'kWh',C.exp)+'</div>';}
  // cumulative kWh — two separate charts, each with its own scale (export is far smaller than import,
  // so a shared axis would flatten it to the baseline). Import = grid draw (main value), Export = solar feed-in.
- let sImp={name:'Import',color:C.imp,pts:S.filter(s=>s[0]>=rCutoff).map(s=>[s[0],s[1]/1000])};
- html+='<div class=card><h2>'+t('cImp')+'</h2><p class=cap>'+t('capImp')+'</p>'+lineChart([sImp],'kWh')+
-  '<div class=legend><span><i style="background:'+C.imp+'"></i>Import kWh</span></div></div>';
+ if(anyImp){
+  let sImp={name:'Import',color:C.imp,pts:S.filter(s=>s[0]>=rCutoff).map(s=>[s[0],s[1]/1000])};
+  html+='<div class=card><h2>'+t('cImp')+'</h2><p class=cap>'+t('capImp')+'</p>'+lineChart([sImp],'kWh')+
+   '<div class=legend><span><i style="background:'+C.imp+'"></i>Import kWh</span></div></div>';
+ }
  if(anyExp){
   let sExp={name:'Export',color:C.exp,pts:S.filter(s=>s[0]>=rCutoff).map(s=>[s[0],s[2]/1000])};
   html+='<div class=card><h2>'+t('cExp')+'</h2><p class=cap>'+t('capExp')+'</p>'+lineChart([sExp],'kWh')+
@@ -535,9 +551,9 @@ async function load(silent){
  }
  // daily table
  if(cons.length){
-  const showCost=eur>0,showExp=anyExp,showEarn=anyExp&&eeur>0;   // € columns only when their price is set
-  let head='<th>'+t('thDay')+'</th><th>'+t('thCons')+'</th>'+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'');
-  let rows=cons.slice(-31).reverse().map(c=>'<tr><td>'+dmy(c.ep)+'</td><td class="mono pos">'+nf(c.imp,2)+'</td>'+(showCost?'<td class="mono euro">'+nf(c.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(c.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(c.exp*eeur,2)+' €</td>':'')+'</tr>').join('');
+  const showImp=anyImp,showCost=anyImp&&eur>0,showExp=anyExp,showEarn=anyExp&&eeur>0;   // € columns only when their price is set
+  let head='<th>'+t('thDay')+'</th>'+(showImp?'<th>'+t('thCons')+'</th>':'')+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'');
+  let rows=cons.slice(-31).reverse().map(c=>'<tr><td>'+dmy(c.ep)+'</td>'+(showImp?'<td class="mono pos">'+nf(c.imp,2)+'</td>':'')+(showCost?'<td class="mono euro">'+nf(c.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(c.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(c.exp*eeur,2)+' €</td>':'')+'</tr>').join('');
   html+='<div class=card><h2>'+t('cTbl')+'</h2><p class=cap>'+t('capTbl')+'</p><div class=twrap><table><thead><tr>'+head+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>';
  }
  // hourly values: kWh consumed / fed-in within each local clock hour (from the counter deltas)
@@ -549,8 +565,8 @@ async function load(silent){
   for(let i=1;i<horder.length;i++){let a=hmap[horder[i-1]],b=hmap[horder[i]],dd=D(b.ep);
    hours.push({label:dm(b.ep)+' '+p2(dd.getHours())+':00',imp:Math.max(0,(b.imp-a.imp)/1000),exp:Math.max(0,(b.exp-a.exp)/1000)});}
   if(hours.length){
-   let head='<th>'+t('thHour')+'</th><th>'+t('thCons')+'</th>'+(anyExp?'<th>'+t('thExp')+'</th>':'');
-   let rows=hours.slice(-48).reverse().map(x=>`<tr><td>${x.label}</td><td class="mono pos">${nf(x.imp,2)}</td>`+(anyExp?`<td class="mono neg">${nf(x.exp,2)}</td>`:'')+`</tr>`).join('');
+   let head='<th>'+t('thHour')+'</th>'+(anyImp?'<th>'+t('thCons')+'</th>':'')+(anyExp?'<th>'+t('thExp')+'</th>':'');
+   let rows=hours.slice(-48).reverse().map(x=>`<tr><td>${x.label}</td>`+(anyImp?`<td class="mono pos">${nf(x.imp,2)}</td>`:'')+(anyExp?`<td class="mono neg">${nf(x.exp,2)}</td>`:'')+`</tr>`).join('');
    html+='<div class=card><h2>'+t('cHour')+'</h2><p class=cap>'+t('capHour')+'</p><div class=twrap><table><thead><tr>'+head+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>';
   }
  }
@@ -562,9 +578,10 @@ async function load(silent){
   let shown=all.filter(o=>o.s[0]>=rCutoff);   // same shared window as the charts above (header ⏱ select)
   let rows=shown.reverse().map(o=>{
    let s=o.s,pw=s[3]==null?'<span class=na>—</span>':nf(s[3],0);
-   return `<tr><td>${dmy(s[0])} ${hm(s[0])}</td><td class="mono">${pw}</td><td class="mono">${fmtW(o.cw)}</td><td class="mono">${nf(s[1]/1000,2)}</td><td class="mono">${fmtD(o.di)}</td>`+
+   return `<tr><td>${dmy(s[0])} ${hm(s[0])}</td><td class="mono">${pw}</td><td class="mono">${fmtW(o.cw)}</td>`+
+    (anyImp?`<td class="mono">${nf(s[1]/1000,2)}</td><td class="mono">${fmtD(o.di)}</td>`:'')+
     (anyExp?`<td class="mono">${nf(s[2]/1000,2)}</td><td class="mono">${fmtD(o.de)}</td>`:'')+`</tr>`;}).join('');
-  html+='<div class=card><h2>'+t('cWatt')+'</h2><p class=cap>'+t('capWatt')+' ('+shown.length+'/'+all.length+')</p><div class=twrap><table><thead><tr><th>'+t('thTime')+'</th><th>'+t('thPow')+'</th><th>'+t('thPowCalc')+'</th><th>'+t('thImpK')+'</th><th>'+t('thDelta')+'</th>'+(anyExp?'<th>'+t('thExpK')+'</th><th>'+t('thDeltaExp')+'</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>';
+  html+='<div class=card><h2>'+t('cWatt')+'</h2><p class=cap>'+t('capWatt')+' ('+shown.length+'/'+all.length+')</p><div class=twrap><table><thead><tr><th>'+t('thTime')+'</th><th>'+t('thPow')+'</th><th>'+t('thPowCalc')+'</th>'+(anyImp?'<th>'+t('thImpK')+'</th><th>'+t('thDelta')+'</th>':'')+(anyExp?'<th>'+t('thExpK')+'</th><th>'+t('thDeltaExp')+'</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div></div>';
  }
  // day/night tariff settings for this reader -- deliberately the LAST section on the page (a settings
  // block, not something to read regularly like the charts/tables above). Base/export price lives in the
