@@ -2134,11 +2134,75 @@ static bool fsWrite(const String &path, const String &data) {
   return ok;
 }
 
-// Per-reader raw-sample file cap before compaction -- 5x larger on the OTA-tail store (many times the
-// space of the 128 KB fallback, so it can actually hold "much longer" history rather than the same ~8 KB
-// per reader sitting in a bigger-but-otherwise-unused partition).
-static size_t sampleCapBytes()  { return g_usingOtaHist ? 40000 : 8000; }
-static size_t sampleTrimBytes() { return g_usingOtaHist ? 25000 : 5000; }
+// Size of a stored file, 0 when it does not exist (or is empty).
+static size_t fsSize(const String &path) {
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) return 0;
+  size_t n = 0;
+  if (fseek(f, 0, SEEK_END) == 0) { long sz = ftell(f); if (sz > 0) n = (size_t)sz; }
+  fclose(f);
+  return n;
+}
+
+// Walk a file line by line, holding one line at a time and never the whole thing. This is what every
+// reader of a history file uses: an Arduino String over the whole file needs a CONTIGUOUS heap block of
+// that size (String::changeBuffer -> realloc), and on a gateway whose largest free block is ~20 KB a
+// bigger file simply could not be read -- silently, because the old code ignored concat()'s result and
+// kept going, so chunks that failed were dropped and a later one landed directly behind an unfinished
+// row ("1797091977,3166097115870,3166836,0," in issue #131). The callback gets each line without its
+// terminator; returning false stops the walk. Returns false if the file could not be opened.
+template <typename F>
+static bool forEachLine(const String &path, F cb) {
+  FILE *f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  char buf[256];
+  String line;
+  line.reserve(96);                      // a sample row is ~30 bytes; this never has to grow in practice
+  size_t n;
+  bool go = true;
+  while (go && (n = fread(buf, 1, sizeof buf, f)) > 0) {
+    for (size_t i = 0; i < n; i++) {
+      char c = buf[i];
+      if (c == '\n') { if (line.length()) { go = cb(line); } line = ""; if (!go) break; }
+      else if (c != '\r') line += c;
+    }
+  }
+  if (go && line.length()) cb(line);     // a last line without its newline
+  fclose(f);
+  return true;
+}
+
+// The epoch sanity bound every row passes before it is shown or exported: drops rows written while the
+// clock was corrupted, which would otherwise wreck a chart's axis forever (same range as timeValid()).
+static bool rowEpochSane(const String &line) {
+  int fc = line.indexOf(',');
+  unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
+  return ep > 1735689600UL && ep < 4102444800UL;
+}
+
+// Per-reader raw-sample file cap before compaction. On the OTA-tail store this is the store's capacity
+// shared across however many readers have history -- the same fair split dailyCapBytes() does for the
+// daily rollup -- instead of the flat 40 KB it used to be, which gave a single reader only two to four
+// days out of a 1.6 MB store (issue #131). The old value could not be raised before now: both reading and
+// trimming needed a contiguous heap block the size of the file, and a gateway's largest free block is
+// often ~20 KB. Both go through forEachLine()/the chunked trim today, so the only remaining limit is how
+// much /api/history can still stream to a browser in reasonable time -- hence the ceiling.
+// The 128 KB fallback partition keeps its small value: the daily rollup lives there too, and that one
+// must never be squeezed.
+static int dailyReaderCount();   // fwd: how many readers share the stores (defined below)
+#define SAMPLE_CAP_CEILING  262144u   // ~3 weeks for one reader at a 5-minute interval
+#define SAMPLE_STORE_RESERVE 131072u  // left free for metadata, churn and the other readers' growth
+static size_t sampleCapBytes() {
+  if (!g_usingOtaHist) return 8000;
+  size_t total = 0, used = 0;
+  otaHist_space(total, used);
+  if (total <= SAMPLE_STORE_RESERVE * 2) return 40000;        // unexpectedly small store: as before
+  size_t share = (total - SAMPLE_STORE_RESERVE) / (size_t)dailyReaderCount();
+  if (share > SAMPLE_CAP_CEILING) share = SAMPLE_CAP_CEILING;
+  if (share < 40000) share = 40000;                            // never below what it used to be
+  return share;
+}
+static size_t sampleTrimBytes() { return sampleCapBytes() * 3 / 5; }   // compact to 60 %, as before
 
 // Append one line to `path`, then keep it bounded to capBytes (trim to trimBytes, snapped to a line
 // boundary).

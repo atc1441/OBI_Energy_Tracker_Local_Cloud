@@ -270,6 +270,13 @@ purely from the import/export counter deltas — useful when a meter's own Watt 
   **stock OBI C3 gateway** (env `obi_gateway_c3`) they instead use the free space of whichever OTA app
   partition isn't currently booted — up to **~1.6 MB**, many times the old capacity, at no extra hardware
   cost. See [`PROJECT_NOTES.md`](PROJECT_NOTES.md) for the exact partition layout and byte offsets.
+  That space is **shared between the readers**, the same way the daily summaries share their partition: each
+  reader's log may grow to the store's capacity divided by however many readers have history, capped at
+  **256 KB** — about three weeks for one reader reporting every five minutes, and the point at which
+  `/api/history` can still stream the whole thing to a browser in reasonable time. Nothing on this path
+  ever holds a whole file in RAM: reading, exporting and compacting all work line by line, so the limit is
+  the store, not the gateway's largest free heap block
+  ([#131](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/131)).
   Right after a conversion that slot still holds the stock image the cloud OTA replaced, and formatting a
   store over it would destroy the only copy of it on a device whose bootloader is fused shut — so the
   firmware checks what is physically in the slot, leaves a firmware image it never wrote there alone, and
@@ -825,6 +832,13 @@ Vorzeichenerweiterung bei negativer Leistung, die manche DWSB20-2TH-Einheiten be
   **Stock-OBI-C3-Gateway** (Env `obi_gateway_c3`) stattdessen den freien Speicher der jeweils nicht gebooteten
   OTA-App-Partition — bis zu **~1,6 MB**, ein Vielfaches der alten Kapazität, ganz ohne zusätzliche Hardware.
   Das genaue Partitions-Layout mit Byte-Offsets steht in [`PROJECT_NOTES.md`](PROJECT_NOTES.md).
+  Dieser Platz wird **unter den Readern geteilt**, genau wie bei den Tageswerten: das Log eines Readers darf
+  bis zur Store-Größe geteilt durch die Anzahl der Reader mit Historie wachsen, gedeckelt bei **256 KB** —
+  bei einem Reader mit Fünf-Minuten-Intervall rund drei Wochen, und zugleich die Grenze, bis zu der
+  `/api/history` das Ganze noch in vertretbarer Zeit an den Browser streamen kann. Keine Stelle hält dabei
+  eine ganze Datei im RAM: Lesen, Exportieren und Kompaktieren laufen zeilenweise, die Grenze ist also der
+  Speicher und nicht der größte freie Heap-Block des Gateways
+  ([#131](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/131)).
   Direkt nach der Umstellung liegt in diesem Slot noch das Stock-Image, das das Cloud-OTA ersetzt hat; ein
   Dateisystem darüber zu formatieren würde die einzige Kopie davon zerstören — auf einem Gerät mit per eFuse
   gesperrtem Bootloader. Die Firmware schaut deshalb nach, was physisch im Slot liegt, lässt ein
