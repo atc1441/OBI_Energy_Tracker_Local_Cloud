@@ -2712,18 +2712,38 @@ static String ftpLogJson() {
   return j + "]";
 }
 
-// Read one control-connection reply line (e.g. "230 Login successful"); returns its 3-digit status code, or
-// 0 on timeout/EOF. Every reply this client cares about is single-line, so a multi-line ("150-...") reply
-// parser isn't needed. toMs default raised from a first cut of 8s to 10s -- some shared-hosting FTPd have
-// been observed to pause noticeably longer than a LAN server before replying to USER/PASS.
+// Read one server reply and return its 3-digit code (0 = timeout); `line` gets the reply's last text line.
+// MULTI-LINE replies are part of the protocol (RFC 959 4.2): a reply may open with "NNN-" and then run
+// over several lines until one that starts with the same three digits followed by a space. A server with
+// a welcome/login banner sends its 220 or 230 that way. Reading only the first line used to leave the
+// rest in the buffer, so every following command picked up the previous reply's leftovers and the error
+// finally surfaced somewhere else entirely ("QUIT: expected 221, got 250", issue #129).
+// The timeout applies per line, not to the whole reply, so a long banner cannot eat the budget meant for
+// the real answer.
+// toMs default raised from a first cut of 8s to 10s -- some shared-hosting FTPd have been observed to
+// pause noticeably longer than a LAN server before replying to USER/PASS.
 static int ftpReadReply(WiFiClient &c, String *line = nullptr, uint32_t toMs = 10000) {
   uint32_t t0 = millis();
-  String l;
+  String l, digits;   // digits != "" once a continuation reply ("NNN-") is being read
+  int code = 0;
   while (millis() - t0 < toMs) {
     while (c.available()) {
       char ch = (char)c.read();
-      if (ch == '\n') { if (line) *line = l; return l.substring(0, 3).toInt(); }
-      if (ch != '\r') l += ch;
+      if (ch != '\n') { if (ch != '\r') l += ch; continue; }
+      t0 = millis();                                  // a line arrived -- restart the timeout
+      if (!digits.length()) {                         // this is the reply's FIRST line
+        code = l.substring(0, 3).toInt();
+        if (l.length() >= 4 && l[3] == '-') { digits = l.substring(0, 3); l = ""; continue; }
+        if (line) *line = l;
+        return code;
+      }
+      // inside a multi-line reply: it ends at "NNN " (a bare "NNN" is tolerated too), and any other
+      // line -- with or without a code of its own -- is just text in between
+      if (l.startsWith(digits) && (l.length() == 3 || l[3] == ' ')) {
+        if (line) *line = l;
+        return code;
+      }
+      l = "";
     }
     if (!c.connected()) break;
     delay(5);
