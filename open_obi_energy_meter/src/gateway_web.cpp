@@ -248,7 +248,7 @@ static bool          g_updPubDirty  = true;    // republish <gw>/update on the n
 static volatile bool g_ghInstallReq = false;   // set by the MQTT install command, consumed in mqttService()
 
 // Periodic FTP history backup: OFF by default. Every run uploads BOTH each reader's daily CSV (see
-// buildDailyCsv()) and its raw sample log (buildRawCsv() -- the same data the History page's "download raw
+// buildDailyCsv()) and its raw sample log (ftpStorRaw() -- the same data the History page's "download raw
 // as CSV" button produces), always together -- not a separate option, just what "back up the history" means
 // here. Files are timestamped ("<id>_daily_<unixtime>.csv" / "<id>_raw_<unixtime>.csv") so a run never
 // overwrites a previous one, and kept in separate "daily"/"raw" subfolders (FTP_DAILY_DIR/FTP_RAW_DIR below)
@@ -288,7 +288,7 @@ static uint32_t g_ftpTimeFiredDay = 0xFFFFFFFF;   // epoch/86400 of the last day
                                                    // it fires exactly once per matching minute, not every
                                                    // loop iteration for the whole 60s the clock matches HH:MM
 // Which slice of the on-device history each export contains -- see ftpWindowBounds()/buildDailyCsv()/
-// buildRawCsv(). 0 = everything currently stored (the original, unfiltered behavior -- default, so enabling
+// ftpStorRaw(). 0 = everything currently stored (the original, unfiltered behavior -- default, so enabling
 // FTP alone doesn't silently start dropping data someone might have been relying on getting in full).
 static uint8_t  g_ftpWindow = 0;   // 0=all 1=24h 2=prevday 3=7d 4=30d
 static uint32_t g_ftpWinStart = 0, g_ftpWinEnd = 0xFFFFFFFF;   // set once per run by ftpUploadTask(), just
@@ -2164,12 +2164,31 @@ static void appendLineCapped(const String &path, const char *line, size_t capByt
   if (fclose(f) != 0) ok = false;        // LittleFS commits on close: a full or failing store shows up here
   if (!ok) { histWriteFail(path, "write failed"); return; }
   if (sz > (long)capBytes) {
-    bool complete = false;
-    String all = fsRead(path, &complete);
-    if (!complete) { histWriteFail(path, "cannot read back for trimming (low heap?)"); return; }
-    int cut = (int)all.length() - (int)trimBytes;
-    int nl  = all.indexOf('\n', cut > 0 ? cut : 0);
-    if (nl >= 0 && !fsWrite(path, all.substring(nl + 1))) histWriteFail(path, "trim write failed");
+    // Compaction without ever holding the file in RAM: copy the newest trimBytes (from the first line
+    // boundary at or after the cut) into a sibling file and rename it over the original. The old code read
+    // the whole file into one String, which is exactly what could not be done on a low heap -- and writing
+    // a short read back is what destroyed data (issue #131).
+    String tmp = path + ".t";
+    FILE *in = fopen(path.c_str(), "rb");
+    if (!in) { histWriteFail(path, "cannot reopen for trimming"); return; }
+    long cut = sz - (long)trimBytes;
+    if (cut < 0) cut = 0;
+    bool ok = fseek(in, cut, SEEK_SET) == 0;
+    if (ok) {                                   // skip to the end of the partial line we landed in
+      int c;
+      while ((c = fgetc(in)) != EOF && c != '\n') {}
+      ok = (c == '\n');
+    }
+    FILE *out = ok ? fopen(tmp.c_str(), "wb") : nullptr;
+    if (!out) { fclose(in); histWriteFail(path, "cannot create the trim file"); return; }
+    char buf[256];
+    size_t n;
+    while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
+    fclose(in);
+    if (fclose(out) != 0) ok = false;
+    if (!ok) { remove(tmp.c_str()); histWriteFail(path, "trim copy failed"); return; }
+    remove(path.c_str());                       // LittleFS rename() refuses an existing target
+    if (rename(tmp.c_str(), path.c_str()) != 0) histWriteFail(path, "trim rename failed");
   }
 }
 
@@ -2287,7 +2306,7 @@ static uint32_t localDayStart(time_t ep) {
 }
 
 // The [start,end) epoch bounds for the FTP export's currently-selected data window (g_ftpWindow) -- used by
-// buildDailyCsv()/buildRawCsv() to filter rows, so a bounded preset produces a distinct, non-overlapping
+// buildDailyCsv()/ftpStorRaw() to filter rows, so a bounded preset produces a distinct, non-overlapping
 // slice each run instead of always dumping everything currently on flash. start=0/end=UINT32_MAX means "no
 // filtering" (preset 0, or the clock isn't synced yet and a wall-clock window can't be computed at all --
 // safer to export everything than to silently apply a wrong window against a bad clock).
@@ -2307,13 +2326,28 @@ static void ftpWindowBounds(uint32_t &startEp, uint32_t &endEp) {
 // Recover the newest flash-backed sample after a reboot. If the gateway was down across midnight this
 // is the best durable closing value for the previous day; during normal operation the RAM cache is newer.
 static bool lastSample(const String &id, uint32_t &ep, uint32_t &imp, uint32_t &exp) {
-  String all = fsRead(fpS(id));
-  int end = (int)all.length();
-  while (end > 0 && (all[end - 1] == '\n' || all[end - 1] == '\r')) end--;
+  // Only the tail is needed, so only the tail is read -- the whole-file read this used to do is the one
+  // that fails on a low heap, and it would have taken the "start of today" baseline (and with it the MQTT
+  // today_* fields) down with it on a large log. See forEachLine() and issue #131.
+  FILE *f = fopen(fpS(id).c_str(), "rb");
+  if (!f) return false;
+  char tail[160];
+  size_t got = 0;
+  if (fseek(f, 0, SEEK_END) == 0) {
+    long sz = ftell(f);
+    long from = sz > (long)sizeof tail ? sz - (long)sizeof tail : 0;
+    if (fseek(f, from, SEEK_SET) == 0) got = fread(tail, 1, sizeof tail, f);
+  }
+  fclose(f);
+  if (!got) return false;
+  int end = (int)got;
+  while (end > 0 && (tail[end - 1] == '\n' || tail[end - 1] == '\r')) end--;
   if (end == 0) return false;
-  int start = all.lastIndexOf('\n', end - 1) + 1;
+  int start = end;
+  while (start > 0 && tail[start - 1] != '\n') start--;
+  tail[end] = 0;
   unsigned long e, i, x;
-  if (sscanf(all.substring(start, end).c_str(), "%lu,%lu,%lu", &e, &i, &x) != 3) return false;
+  if (sscanf(tail + start, "%lu,%lu,%lu", &e, &i, &x) != 3) return false;
   ep = (uint32_t)e; imp = (uint32_t)i; exp = (uint32_t)x;
   return true;
 }
@@ -2608,37 +2642,45 @@ static void historyService() {
   }
 }
 
-// Stream a CSV blob as a JSON array-of-arrays (empty field -> null), chunked to keep RAM low.
-static void streamRows(const String &csv) {
-  int i = 0, n = (int)csv.length(); bool firstRow = true;
-  String chunk; chunk.reserve(1600);
-  while (i < n) {
-    int nl = csv.indexOf('\n', i); if (nl < 0) nl = n;
-    String line = csv.substring(i, nl); line.trim(); i = nl + 1;
-    if (!line.length()) continue;
-    // Sanity-bound the epoch (always the first column, for both samples and daily rows) — same range as
-    // timeValid(). Drops rows written while the system clock was corrupted (e.g. a failed mktime() call
-    // returning -1, which cast to uint32_t reads back as 4294967295 = 2106-02-07) so a single old poisoned
-    // row already on flash can't wreck a chart's x-axis scale forever — new writes are already gated by
-    // timeValid() in historyService(), this just also protects reads of whatever was written before that.
-    { int fc = line.indexOf(',');
-      unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
-      if (ep <= 1735689600UL || ep >= 4102444800UL) continue; }
-    String row = firstRow ? "[" : ",["; firstRow = false;
+// Emits CSV rows as a JSON array-of-arrays (empty field -> null), chunked to keep RAM low. The state
+// lives in the object so a FILE and the in-RAM ring can be streamed one after the other into the same
+// array -- and, more to the point, so nothing ever needs the whole file in one String (issue #131).
+// Rows failing rowEpochSane() are dropped: a row written while the clock was corrupted would otherwise
+// wreck a chart's x-axis forever (new writes are already gated by timeValid() in historyService()).
+struct RowOut {
+  String chunk;
+  bool first = true;
+  RowOut() { chunk.reserve(1600); }
+  void row(const String &line) {
+    if (!line.length() || !rowEpochSane(line)) return;
+    String out = first ? "[" : ",[";
+    first = false;
     int fs = 0, col = 0;
     for (int k = 0; k <= (int)line.length(); k++) {
       if (k == (int)line.length() || line[k] == ',') {
         String f = line.substring(fs, k); fs = k + 1;
-        if (col) row += ",";
-        row += f.length() ? f : String("null");
+        if (col) out += ",";
+        out += f.length() ? f : String("null");
         col++;
       }
     }
-    row += "]";
-    chunk += row;
+    out += "]";
+    chunk += out;
     if (chunk.length() > 1400) { server.sendContent(chunk); chunk = ""; }
   }
-  if (chunk.length()) server.sendContent(chunk);
+  void done() { if (chunk.length()) { server.sendContent(chunk); chunk = ""; } }
+};
+
+// A CSV blob already in RAM (the daily file, the RAM ring) -- small by construction, unlike the samples.
+static void streamRows(const String &csv) {
+  RowOut out;
+  int i = 0, n = (int)csv.length();
+  while (i < n) {
+    int nl = csv.indexOf('\n', i); if (nl < 0) nl = n;
+    String line = csv.substring(i, nl); line.trim(); i = nl + 1;
+    out.row(line);
+  }
+  out.done();
 }
 
 // /api/history/readers — every 6-hex reader id that has a /s<id> or /d<id> log on flash, live or not.
@@ -2741,10 +2783,20 @@ static void handleHistoryApi() {
                      ",\"ht_price\":" + String(htPriceCent, 2) +
                      ",\"nt_price\":" + String(ntPriceCent, 2) + ",\"samples\":[");
   // Whatever is on flash first (older), then the RAM ring (newer, collected since storage was turned
-  // down) -- the two never overlap, so the result stays in chronological order.
-  { String s = g_fsOk ? fsRead(fpS(id)) : String();
-    if (g_histMode != 0) s += ramSamplesCsv(id);
-    streamRows(s); }
+  // down) -- the two never overlap, so the result stays in chronological order. The file is streamed line
+  // by line: it can be far larger than the biggest free heap block (issue #131).
+  { RowOut out;
+    if (g_fsOk) forEachLine(fpS(id), [&out](const String &l) { out.row(l); return true; });
+    if (g_histMode != 0) {
+      String ram = ramSamplesCsv(id);
+      int i = 0, n = (int)ram.length();
+      while (i < n) {
+        int nl = ram.indexOf('\n', i); if (nl < 0) nl = n;
+        String line = ram.substring(i, nl); line.trim(); i = nl + 1;
+        out.row(line);
+      }
+    }
+    out.done(); }
   server.sendContent("],\"daily\":[");
   {
     String d = g_fsOk ? fsRead(fpD(id)) : String();
@@ -2796,26 +2848,10 @@ static String buildDailyCsv(const String &id) {
 
 // Build the RAW-sample CSV for one reader (same content the /api/history/csv?kind=raw download produces),
 // as a plain in-memory String -- used by the periodic FTP upload's raw-data export, alongside the daily one.
+// (The raw-CSV builder used to live here: it read the whole sample log into one String, which is exactly
+// what a low heap cannot do -- ftpStorRaw() streams the same CSV instead.)
 // Unlike buildDailyCsv() there's no live-RAM-row merge: the on-flash /s<id> file already has everything not
 // yet trimmed off the ring buffer, nothing still-accumulating to fold in.
-static String buildRawCsv(const String &id) {
-  if (!g_fsOk) return String();
-  String d = fsRead(fpS(id));
-  String out = "date,epoch,import_wh,export_wh,power_w\n";
-  int i = 0, n = (int)d.length();
-  while (i < n) {
-    int nl = d.indexOf('\n', i); if (nl < 0) nl = n;
-    String line = d.substring(i, nl); line.trim(); i = nl + 1;
-    if (!line.length()) continue;
-    int fc = line.indexOf(',');
-    unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
-    if (ep <= 1735689600UL || ep >= 4102444800UL) continue;   // same epoch sanity bound as sendCsvRows()
-    if (ep < g_ftpWinStart || ep >= g_ftpWinEnd) continue;    // outside the FTP export's selected window (see ftpWindowBounds())
-    out += isoLocal((time_t)ep); out += ","; out += line; out += "\n";
-  }
-  return out;
-}
-
 // Every reader id (6 hex chars) that has a /<prefix><id> log on flash, live or not -- the set the FTP
 // upload iterates ('d' for the daily rollup, 's' for the raw sample ring buffer). Own directory scan rather
 // than sharing handleHistoryReaders()'s: that one matches EITHER prefix at once, which would upload an
@@ -2944,7 +2980,11 @@ static bool ftpCmd(WiFiClient &c, const String &cmd, int expect, String *line = 
 }
 // Upload one in-memory buffer as a file over a fresh PASV data connection. Control connection must already
 // be logged in and CWD'd into the target directory.
-static bool ftpStor(WiFiClient &ctrl, const String &filename, const String &content) {
+// Open a data connection and send a file through it. `body(dataConn, written)` produces the content and
+// returns false if it could not write all of it -- which is what lets one caller hand over a String and
+// another stream a file off flash without duplicating the PASV/STOR exchange below.
+template <typename Body>
+static bool ftpStorBody(WiFiClient &ctrl, const String &filename, Body body) {
   String reply;
   if (!ftpCmd(ctrl, "TYPE I", 200)) return false;
   if (!ftpCmd(ctrl, "PASV", 227, &reply)) return false;
@@ -2992,11 +3032,12 @@ static bool ftpStor(WiFiClient &ctrl, const String &filename, const String &cont
       return false;
     }
   }
-  size_t written = dataConn.write((const uint8_t *)content.c_str(), content.length());
-  ftpLog("wrote " + String((unsigned)written) + "/" + String((unsigned)content.length()) + " bytes to the data connection");
+  size_t written = 0;
+  bool bodyOk = body(dataConn, written);
+  ftpLog("wrote " + String((unsigned)written) + " bytes to the data connection");
   dataConn.stop();
-  if (written != content.length()) {
-    g_ftpLastError = "only wrote " + String((unsigned)written) + "/" + String((unsigned)content.length()) + " bytes";
+  if (!bodyOk) {
+    g_ftpLastError = "the transfer was cut short after " + String((unsigned)written) + " bytes";
     return false;
   }
   int code = ftpReadReply(ctrl, nullptr, 15000);   // "226 Transfer complete" -- can take a while on a slow link
@@ -3004,6 +3045,45 @@ static bool ftpStor(WiFiClient &ctrl, const String &filename, const String &cont
   if (code != 226 && code != 250) { g_ftpLastError = "transfer-complete reply was " + (code == 0 ? String("a timeout") : String(code)); return false; }
   return true;
 }
+// A file already assembled in RAM (the daily rollup -- rows are ~30 bytes, so it stays small).
+static bool ftpStor(WiFiClient &ctrl, const String &filename, const String &content) {
+  return ftpStorBody(ctrl, filename, [&content](WiFiClient &data, size_t &written) {
+    written = data.write((const uint8_t *)content.c_str(), content.length());
+    return written == content.length();
+  });
+}
+
+// One reader's raw sample log, streamed line by line: same columns and same export window as
+// the raw-CSV builder used to produce, but without ever holding the file -- which is what made a large log
+// silently export as a short one (issue #131).
+static bool ftpStorRaw(WiFiClient &ctrl, const String &filename, const String &id) {
+  return ftpStorBody(ctrl, filename, [&id](WiFiClient &data, size_t &written) {
+    String chunk;
+    chunk.reserve(1024);
+    bool ok = true;
+    auto flush = [&data, &chunk, &written, &ok]() {
+      if (!chunk.length()) return;
+      size_t n = data.write((const uint8_t *)chunk.c_str(), chunk.length());
+      written += n;
+      if (n != chunk.length()) ok = false;
+      chunk = "";
+    };
+    chunk = "date,epoch,import_wh,export_wh,power_w,battery_mv\n";
+    flush();
+    forEachLine(fpS(id), [&](const String &l) {
+      if (!ok || !rowEpochSane(l)) return ok;
+      int fc = l.indexOf(',');
+      unsigned long ep = strtoul((fc < 0 ? l : l.substring(0, fc)).c_str(), nullptr, 10);
+      if (ep < g_ftpWinStart || ep >= g_ftpWinEnd) return ok;   // outside the selected export window
+      chunk += isoLocal((time_t)ep); chunk += ","; chunk += l; chunk += "\n";
+      if (chunk.length() > 900) flush();
+      return ok;
+    });
+    flush();
+    return ok;
+  });
+}
+
 // Enter directory `seg` (a single path component, no slashes) relative to the current location, creating
 // it first via MKD if needed. "already exists" (550) on the MKD is completely normal after the first run
 // and isn't treated as an error -- ftpCmd() already logs its own trace either way; only the CWD's result
@@ -3019,6 +3099,7 @@ static bool ftpEnterDir(WiFiClient &ctrl, const String &seg) {
 // ready for the next type. buildFn returns the CSV content for one reader id; tag becomes the _daily_/_raw_
 // filename infix. Returns false only on an actual transfer error -- having nothing to upload yet
 // (nIdsOut==0, e.g. right after enabling this) is reported via nIdsOut/uploadedOut, not itself a failure.
+// buildFn == nullptr means "stream the raw sample file instead of building it in RAM" (see ftpStorRaw).
 static bool ftpUploadKind(WiFiClient &ctrl, const char *dirName, char idPrefix, const char *tag,
                            String (*buildFn)(const String &), uint32_t ts, int &uploadedOut, int &nIdsOut) {
   uploadedOut = 0; nIdsOut = 0;
@@ -3031,11 +3112,20 @@ static bool ftpUploadKind(WiFiClient &ctrl, const char *dirName, char idPrefix, 
   ftpLog(String(nIds) + " reader(s) with stored " + tag + " history to upload");
   bool ok = true;
   for (int i = 0; i < nIds && ok; i++) {
-    String csv = buildFn(ids[i]);
-    if (!csv.length()) { ftpLog(ids[i] + ": nothing recorded yet, skipping"); continue; }
     String fname = ids[i] + "_" + tag + "_" + String(ts) + ".csv";
-    ftpLog("uploading " + fname + " (" + String((unsigned)csv.length()) + " B)");
-    if (ftpStor(ctrl, fname, csv)) { uploadedOut++; ftpLog(fname + " ok"); }
+    bool sent;
+    if (buildFn) {
+      String csv = buildFn(ids[i]);
+      if (!csv.length()) { ftpLog(ids[i] + ": nothing recorded yet, skipping"); continue; }
+      ftpLog("uploading " + fname + " (" + String((unsigned)csv.length()) + " B)");
+      sent = ftpStor(ctrl, fname, csv);
+    } else {
+      size_t bytes = fsSize(fpS(ids[i]));
+      if (!bytes) { ftpLog(ids[i] + ": nothing recorded yet, skipping"); continue; }
+      ftpLog("uploading " + fname + " (streamed, " + String((unsigned)bytes) + " B on flash)");
+      sent = ftpStorRaw(ctrl, fname, ids[i]);
+    }
+    if (sent) { uploadedOut++; ftpLog(fname + " ok"); }
     else { ok = false; ftpLog(fname + " failed: " + g_ftpLastError); }
   }
   ftpLog(String(uploadedOut) + "/" + String(nIds) + " " + tag + " file(s) uploaded");
@@ -3049,7 +3139,7 @@ static void ftpUploadTask(void *) {
   bool ok = false;
   g_ftpLastError = "";
   ftpWindowBounds(g_ftpWinStart, g_ftpWinEnd);   // fixed for this whole run -- both buildDailyCsv() and
-                                                  // buildRawCsv() read it back for every reader below
+                                                  // ftpStorRaw() read it back for every reader below
   ftpLog("connecting to " + String(g_ftpHost) + ":" + String(g_ftpPort) + " ...");
   WiFiClient ctrl;
   if (ctrl.connect(g_ftpHost, g_ftpPort, 10000)) {
@@ -3075,7 +3165,7 @@ static void ftpUploadTask(void *) {
         uint32_t ts = timeValid() ? (uint32_t)time(nullptr) : (uint32_t)(millis() / 1000);
         int dailyUploaded, dailyIds, rawUploaded, rawIds;
         ok = ftpUploadKind(ctrl, FTP_DAILY_DIR, 'd', "daily", buildDailyCsv, ts, dailyUploaded, dailyIds);
-        if (ok) ok = ftpUploadKind(ctrl, FTP_RAW_DIR, 's', "raw", buildRawCsv, ts, rawUploaded, rawIds);
+        if (ok) ok = ftpUploadKind(ctrl, FTP_RAW_DIR, 's', "raw", nullptr, ts, rawUploaded, rawIds);
         else { rawUploaded = 0; rawIds = 0; }
         if (ok && dailyUploaded + rawUploaded == 0 && dailyIds == 0 && rawIds == 0) {
           g_ftpLastError = "no reader has any stored history yet";
@@ -3102,6 +3192,23 @@ static void ftpUploadTask(void *) {
 // Stream a CSV blob (epoch-prefixed lines already on flash, same layout as the /s|/d files) out as a
 // downloadable CSV: a header row, then each line with a local-time column prepended. Same epoch sanity
 // filter as streamRows() so a poisoned row (see that comment) doesn't end up in the export either.
+// One CSV row for the download: the stored line with a human-readable local timestamp in front.
+static void sendCsvRow(String &chunk, const String &line) {
+  if (!line.length() || !rowEpochSane(line)) return;
+  int fc = line.indexOf(',');
+  unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
+  chunk += isoLocal((time_t)ep) + "," + line + "\n";
+  if (chunk.length() > 1400) { server.sendContent(chunk); chunk = ""; }
+}
+
+// The sample file as CSV, streamed line by line -- see forEachLine() for why nothing reads it whole.
+static void sendCsvFromFile(const String &path, const char *header) {
+  server.sendContent(String(header) + "\n");
+  String chunk; chunk.reserve(1600);
+  forEachLine(path, [&chunk](const String &l) { sendCsvRow(chunk, l); return true; });
+  if (chunk.length()) server.sendContent(chunk);
+}
+
 static void sendCsvRows(const String &csv, const char *header) {
   server.sendContent(header); server.sendContent("\n");
   int i = 0, n = (int)csv.length();
@@ -3148,10 +3255,20 @@ static void handleHistoryCsv() {
       sendCsvRows(d, "date,day_start_epoch,import_wh,export_wh,day_wh,night_wh,ht_wh,st_wh,nt_wh");
     } else {
       // same two sources as /api/history: whatever is on flash, then the RAM ring, so an export never
-      // silently omits the samples the page is showing (see g_histMode / ramSamplesCsv()).
-      String s = g_fsOk ? fsRead(fpS(id)) : String();
-      if (g_histMode != 0) s += ramSamplesCsv(id);
-      sendCsvRows(s, "date,epoch,import_wh,export_wh,power_w,battery_mv");
+      // silently omits the samples the page is showing (see g_histMode / ramSamplesCsv()). The file is
+      // streamed; only the (small) RAM ring is held in a String.
+      sendCsvFromFile(fpS(id), "date,epoch,import_wh,export_wh,power_w,battery_mv");
+      if (g_histMode != 0) {
+        String chunk; chunk.reserve(1600);
+        String ram = ramSamplesCsv(id);
+        int i = 0, n = (int)ram.length();
+        while (i < n) {
+          int nl = ram.indexOf('\n', i); if (nl < 0) nl = n;
+          String line = ram.substring(i, nl); line.trim(); i = nl + 1;
+          sendCsvRow(chunk, line);
+        }
+        if (chunk.length()) server.sendContent(chunk);
+      }
     }
   }
   server.sendContent("");                                 // terminate the chunked response
