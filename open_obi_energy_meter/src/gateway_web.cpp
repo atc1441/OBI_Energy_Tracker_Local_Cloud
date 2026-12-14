@@ -451,6 +451,9 @@ static String readersJson() {
                                 String(r.htStart[1]) + "," + String(r.htEnd[1]) + "]";
     j += ",\"nt_win_min\":[" + String(r.ntStart[0]) + "," + String(r.ntEnd[0]) + "," +
                                 String(r.ntStart[1]) + "," + String(r.ntEnd[1]) + "]";
+    // weekday mask per window, bit 0 = Monday ... bit 6 = Sunday (127 = every day), see issue #132
+    j += ",\"ht_days\":[" + String(r.htDays[0]) + "," + String(r.htDays[1]) + "]";
+    j += ",\"nt_days\":[" + String(r.ntDays[0]) + "," + String(r.ntDays[1]) + "]";
     j += "}";
   }
   return j + "]";
@@ -790,14 +793,26 @@ static void handleBoxCfg() {
 // scheme's fields are simply left as whatever this reader already had saved (read back below), so switching
 // from mode 1 to 2 and back doesn't lose a previously-entered night window or HT/NT setup.
 // The eight §14a window edges (ht0s/ht0e/ht1s/ht1e/nt0s/nt0e/nt1s/nt1e) accept "HH:MM", a bare hour 0-23
+// (an END may also be "24:00" = through the end of the day), and each window takes an optional weekday
+// mask (ht0d/ht1d/nt0d/nt1d: bit 0 = Monday ... bit 6 = Sunday, 127 = every day, issue #132)
 // (what they meant before quarter-hour windows existed, so older clients keep working) or bare minutes
 // since midnight -- obi_parse_minute() in tariff_window.h, which also leaves the stored value alone if the
 // field is malformed. nstart/nend (day/night scheme) remain whole hours.
 // One §14a window edge off the wire, keeping whatever is already stored when the field is absent or
 // malformed. See obi_parse_minute() in tariff_window.h for the accepted spellings.
-static uint16_t winArg(const char *name, uint16_t cur) {
+static uint16_t winArg(const char *name, uint16_t cur, bool isEnd = false) {
   if (!server.hasArg(name)) return cur;
-  return obi_parse_minute(server.arg(name).c_str(), cur);
+  return obi_parse_minute_ex(server.arg(name).c_str(), cur, isEnd);
+}
+// One window's weekday mask off the wire: a bit mask 0..127 (bit 0 = Monday), or absent to keep what is
+// stored. 0 would mean "no day at all", which is just a disabled window, so it is accepted as given.
+static uint8_t daysArg(const char *name, uint8_t cur) {
+  if (!server.hasArg(name)) return cur;
+  String v = server.arg(name); v.trim();
+  if (!v.length()) return cur;
+  long m = v.toInt();
+  if (m < 0 || m > OBI_DAYS_ALL) return cur;
+  return (uint8_t)m;
 }
 
 static void handleReaderPrice() {
@@ -808,6 +823,7 @@ static void handleReaderPrice() {
   float cent = -1, ecent = -1, nprice = -1, htprice = -1, ntprice = -1;
   bool night = false; int nstart = 22, nend = 6, mode = 0;
   uint16_t ht0s = 0, ht0e = 0, ht1s = 0, ht1e = 0, nt0s = 0, nt0e = 0, nt1s = 0, nt1e = 0;
+  uint8_t ht0d = OBI_DAYS_ALL, ht1d = OBI_DAYS_ALL, nt0d = OBI_DAYS_ALL, nt1d = OBI_DAYS_ALL;
   for (int i = 0; i < MAX_READERS; i++)
     if (readers[i].used && !memcmp(readers[i].handle, h, 3)) {
       Reader &r = readers[i];
@@ -816,6 +832,7 @@ static void handleReaderPrice() {
       mode = r.tariffMode; htprice = r.htPriceCent; ntprice = r.ntPriceCent;
       ht0s = r.htStart[0]; ht0e = r.htEnd[0]; ht1s = r.htStart[1]; ht1e = r.htEnd[1];
       nt0s = r.ntStart[0]; nt0e = r.ntEnd[0]; nt1s = r.ntStart[1]; nt1e = r.ntEnd[1];
+      ht0d = r.htDays[0]; ht1d = r.htDays[1]; nt0d = r.ntDays[0]; nt1d = r.ntDays[1];
       break;
     }
   if (server.hasArg("cent")) cent = server.arg("cent").toFloat();
@@ -827,10 +844,12 @@ static void handleReaderPrice() {
   if (server.hasArg("mode")) mode = server.arg("mode").toInt();
   if (server.hasArg("htp")) htprice = server.arg("htp").toFloat();
   if (server.hasArg("ntp")) ntprice = server.arg("ntp").toFloat();
-  ht0s = winArg("ht0s", ht0s); ht0e = winArg("ht0e", ht0e);
-  ht1s = winArg("ht1s", ht1s); ht1e = winArg("ht1e", ht1e);
-  nt0s = winArg("nt0s", nt0s); nt0e = winArg("nt0e", nt0e);
-  nt1s = winArg("nt1s", nt1s); nt1e = winArg("nt1e", nt1e);
+  ht0s = winArg("ht0s", ht0s); ht0e = winArg("ht0e", ht0e, true);
+  ht1s = winArg("ht1s", ht1s); ht1e = winArg("ht1e", ht1e, true);
+  nt0s = winArg("nt0s", nt0s); nt0e = winArg("nt0e", nt0e, true);
+  nt1s = winArg("nt1s", nt1s); nt1e = winArg("nt1e", nt1e, true);
+  ht0d = daysArg("ht0d", ht0d); ht1d = daysArg("ht1d", ht1d);
+  nt0d = daysArg("nt0d", nt0d); nt1d = daysArg("nt1d", nt1d);
   if (cent < 0) cent = -1; else if (cent > 1000) cent = 1000;
   if (ecent < 0) ecent = -1; else if (ecent > 1000) ecent = 1000;
   if (nprice < 0) nprice = -1; else if (nprice > 1000) nprice = 1000;
@@ -841,7 +860,8 @@ static void handleReaderPrice() {
   if (mode < 0 || mode > 2) mode = 0;
   if (gw_set_reader_price(h, cent, ecent, night, (uint8_t)nstart, (uint8_t)nend, nprice,
                           (uint8_t)mode, htprice, ntprice,
-                          ht0s, ht0e, ht1s, ht1e, nt0s, nt0e, nt1s, nt1e))
+                          ht0s, ht0e, ht1s, ht1e, nt0s, nt0e, nt1s, nt1e,
+                          ht0d, ht1d, nt0d, nt1d))
     server.send(200, "application/json", "{\"ok\":true}");
   else server.send(400, "application/json", "{\"ok\":false}");
 }
@@ -2370,7 +2390,9 @@ static bool isNightNow(const Reader &r, time_t now) {
 // night window" above.
 enum TariffZone : uint8_t { ZONE_ST = OBI_ZONE_ST, ZONE_HT = OBI_ZONE_HT, ZONE_NT = OBI_ZONE_NT };
 static TariffZone tariffZoneNow(const Reader &r, time_t now) {
-  return (TariffZone)obi_zone_at(r.htStart, r.htEnd, r.ntStart, r.ntEnd, localMinuteOfDay(now));
+  struct tm lt; localtime_r(&now, &lt);
+  return (TariffZone)obi_zone_at(r.htStart, r.htEnd, r.htDays, r.ntStart, r.ntEnd, r.ntDays,
+                                  (uint16_t)(lt.tm_hour * 60 + lt.tm_min), lt.tm_wday);
 }
 
 // Short machine-readable name for whatever zone reader `r` is in right now, across all three tariff

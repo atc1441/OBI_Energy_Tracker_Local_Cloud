@@ -110,6 +110,11 @@ struct Reader {
   // config stored by a firmware that only knew hours loads as hour*60 (loadPriceCfg() in main.cpp).
   uint16_t htStart[2] = {0, 0}, htEnd[2] = {0, 0};   // up to 2 HT windows
   uint16_t ntStart[2] = {0, 0}, ntEnd[2] = {0, 0};   // up to 2 NT windows
+  // Which weekdays each window applies on (bit 0 = Monday ... bit 6 = Sunday, see OBI_DAYS_ALL). Some grid
+  // operators price Saturday afternoon and all of Sunday as NT (issue #132), which no all-week window can
+  // express. Defaults to every day, so an existing configuration behaves exactly as before.
+  uint8_t  htDays[2] = {OBI_DAYS_ALL, OBI_DAYS_ALL};
+  uint8_t  ntDays[2] = {OBI_DAYS_ALL, OBI_DAYS_ALL};
 };
 
 // defined in main.cpp
@@ -144,7 +149,8 @@ bool gw_set_reader_price(const uint8_t handle[3], float priceCent, float exportC
                           bool nightOn, uint8_t nightStart, uint8_t nightEnd, float nightPriceCent,
                           uint8_t tariffMode, float htPriceCent, float ntPriceCent,
                           uint16_t ht0s, uint16_t ht0e, uint16_t ht1s, uint16_t ht1e,
-                          uint16_t nt0s, uint16_t nt0e, uint16_t nt1s, uint16_t nt1e);
+                          uint16_t nt0s, uint16_t nt0e, uint16_t nt1s, uint16_t nt1e,
+                          uint8_t ht0d, uint8_t ht1d, uint8_t nt0d, uint8_t nt1d);
 void gw_pair_all(uint16_t seconds);                                   // open a window that auto-assigns every reader
 // A reader this gateway is BOUND to, as persisted in NVS -- including one that has not been heard from
 // since boot and therefore has no live slot in readers[] at all. Needed to tell "this reader is silent"

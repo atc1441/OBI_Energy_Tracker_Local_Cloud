@@ -2,6 +2,12 @@
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>OBI · History</title>
 <style>
+.dchips{display:flex;gap:3px;flex-wrap:wrap;margin-top:5px}
+.dchip{background:var(--panel2);border:1px solid var(--line);color:var(--dim);border-radius:7px;
+ padding:3px 7px;font-size:11.5px;cursor:pointer;min-width:30px}
+.dchip.on{background:var(--accent);border-color:var(--accent);color:#04140a;font-weight:600}
+.allday{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim);margin-top:5px;cursor:pointer}
+.allday input{width:auto;margin:0}
 :root{--bg:#0a0e14;--panel:#141a23;--panel2:#1b2430;--line:#232e3c;--txt:#eaf0f7;--dim:#7d8da0;--accent:#31d07a;--accent2:#12a35a;--amber:#e3b341;--red:#f0616d;--blue:#5aa9ff;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
@@ -104,9 +110,10 @@ const T={
   cNight:'Zeitvariabler Tarif für diesen Reader',
   lMode:'Modus',mOff:'Aus (fester Preis)',mNight:'Tag-/Nacht-Tarif (2 Zonen)',mHtNt:'§14a Modul 3 – HT/ST/NT (3 Zonen)',
   lNightOn:'Tag-/Nacht-Tarif aktiv',capNight:'Wenn aktiv, wird der Verbrauch ab jetzt live nach Uhrzeit in Zonen aufgeteilt und getrennt bepreist. Gilt nur für neu erfasste Werte, nicht rückwirkend.',
-  capHtNt:'Hochlast (HT) und Niedriglast (NT) je bis zu 2 Zeitfenster als Uhrzeit hh:mm, Ende exklusiv – Viertelstunden sind erlaubt (z. B. 10:45–12:30), über Mitternacht ebenfalls (z. B. 22:00–06:00). Standardtarif (ST) gilt automatisch außerhalb dieser Fenster – kein eigenes Feld nötig. Ein leeres oder gleich gesetztes Fenster ist deaktiviert. Preis oben rechts = ST-Preis.',
+  capHtNt:'Hochlast (HT) und Niedriglast (NT) je bis zu 2 Zeitfenster als Uhrzeit hh:mm, Ende exklusiv – Viertelstunden sind erlaubt (z. B. 10:45–12:30), über Mitternacht ebenfalls (z. B. 22:00–06:00; so ein Fenster gehört zu dem Tag, an dem es beginnt). Je Fenster lassen sich die Wochentage wählen, „ganztägig“ nimmt den ganzen gewählten Tag (00:00–24:00). Beispiel Bayernwerk: NT-Fenster 1 = Sa 12:00–24:00, NT-Fenster 2 = So ganztägig, und das HT-Fenster auf Mo–Fr beschränken – HT wird vor NT geprüft und würde sonst am Samstagabend gewinnen. Standardtarif (ST) gilt automatisch außerhalb aller Fenster. Ein leeres Fenster oder eines ohne Wochentag ist deaktiviert. Preis oben rechts = ST-Preis.',
   lHtPrice:'HT-Preis (ct/kWh)',lNtPrice:'NT-Preis (ct/kWh)',
   lHtWin1:'HT-Fenster 1 (von/bis, hh:mm)',lHtWin2:'HT-Fenster 2 (von/bis, hh:mm)',
+  dayNames:['Mo','Di','Mi','Do','Fr','Sa','So'],lAllDay:'ganztägig',
   lNtWin1:'NT-Fenster 1 (von/bis, hh:mm)',lNtWin2:'NT-Fenster 2 (von/bis, hh:mm)',
   lNightStart:'Nacht ab (Std.)',lNightEnd:'Nacht bis (Std.)',lNightPrice:'Nachtpreis (ct/kWh)',bSavePrice:'Speichern',
   cDay:'Verbrauch pro Tag',capDay:'kWh/Tag aus den Änderungen des Zählerstands (zuverlässig, unabhängig vom Watt-Wert).',
@@ -142,9 +149,10 @@ const T={
   cNight:'Time-variable tariff for this reader',
   lMode:'Mode',mOff:'Off (flat price)',mNight:'Day/night tariff (2 zones)',mHtNt:'§14a Module 3 – HT/ST/NT (3 zones)',
   lNightOn:'Day/night tariff active',capNight:'When on, consumption is split live by time of day into zones and billed separately from now on. Applies only to newly recorded values, not retroactively.',
-  capHtNt:'High-load (HT) and low-load (NT), each up to 2 time windows as hh:mm, end exclusive -- quarter hours are allowed (e.g. 10:45-12:30), and so is wrapping past midnight (e.g. 22:00-06:00). Standard tariff (ST) automatically applies outside these windows -- no field of its own needed. A window left empty, or with equal start/end, is disabled. The price field top right is the ST price.',
+  capHtNt:'High-load (HT) and low-load (NT), each up to 2 time windows as hh:mm, end exclusive -- quarter hours are allowed (e.g. 10:45-12:30), and so is wrapping past midnight (e.g. 22:00-06:00; such a window belongs to the day it starts on). Each window can be limited to certain weekdays, and "all day" covers the whole selected day (00:00-24:00). Bayernwerk, for example: NT window 1 = Sat 12:00-24:00, NT window 2 = Sun all day, and restrict the HT window to Mon-Fri -- HT is checked before NT and would otherwise win on Saturday evening. Standard tariff (ST) automatically applies outside every window. A window left empty, or with no weekday selected, is disabled. The price field top right is the ST price.',
   lHtPrice:'HT price (ct/kWh)',lNtPrice:'NT price (ct/kWh)',
   lHtWin1:'HT window 1 (from/to, hh:mm)',lHtWin2:'HT window 2 (from/to, hh:mm)',
+  dayNames:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],lAllDay:'all day',
   lNtWin1:'NT window 1 (from/to, hh:mm)',lNtWin2:'NT window 2 (from/to, hh:mm)',
   lNightStart:'Night from (h)',lNightEnd:'Night until (h)',lNightPrice:'Night price (ct/kWh)',bSavePrice:'Save',
   cDay:'Consumption per day',capDay:'kWh/day from the meter-counter changes (reliable, independent of the Watt value).',
@@ -302,6 +310,19 @@ async function saveEprice(){if(!cur)return;let v=parseFloat($('eprice').value);i
 // (tariffModeUi() below), but ALL of them are sent together every save: the OTHER scheme's fields are simply
 // echoed back from whatever this reader already had saved (server-side default in handleReaderPrice()), so
 // switching modes back and forth never loses a previously-entered config.
+// one weekday chip clicked -> recompute that window's mask (bit 0 = Monday)
+function dayTog(btn){
+ btn.classList.toggle('on');
+ const box=btn.parentElement;let m=0;
+ Array.prototype.forEach.call(box.children,(c,i)=>{if(c.classList.contains('on'))m|=1<<i;});
+ box.dataset.m=m;
+}
+// "all day" takes the window to 00:00-24:00, which no time picker can hold -- so the fields go quiet
+function allDayTog(cb,sId,eId){
+ const s=$(sId),e=$(eId);
+ if(s){s.disabled=cb.checked;if(cb.checked)s.value='';}
+ if(e){e.disabled=cb.checked;if(cb.checked)e.value='';}
+}
 function tariffModeUi(){
  const m=$('rmode').value;
  $('rnightbox').hidden=m!=='1';
@@ -321,9 +342,13 @@ async function saveReaderPrice(){
  if($('rntp').value)b.set('ntp',$('rntp').value);
  // Windows go out as HH:MM. A half-filled pair would otherwise silently become a window starting (or
  // ending) at midnight, so either both edges are sent or the slot is sent as unused (0 = start == end).
- const sw=(from,to)=>{const x=$(from).value,y=$(to).value,on=x&&y;
-  b.set(from.slice(1),on?x:'0');b.set(to.slice(1),on?y:'0');};
- sw('rht0s','rht0e');sw('rht1s','rht1e');sw('rnt0s','rnt0e');sw('rnt1s','rnt1e');
+ const sw=(from,to,allId,dayId)=>{
+  if($(allId)&&$(allId).checked){b.set(from.slice(1),'0');b.set(to.slice(1),'24:00');}   // the whole day
+  else{const x=$(from).value,y=$(to).value,on=x&&y;
+   b.set(from.slice(1),on?x:'0');b.set(to.slice(1),on?y:'0');}
+  if($(dayId))b.set(dayId.slice(1),$(dayId).dataset.m);};
+ sw('rht0s','rht0e','rht0a','rht0d');sw('rht1s','rht1e','rht1a','rht1d');
+ sw('rnt0s','rnt0e','rnt0a','rnt0d');sw('rnt1s','rnt1e','rnt1a','rnt1d');
  $('rpricemsg').textContent='…';
  try{await fetch('/api/reader/price',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:b});}catch(e){}
  try{let d=await(await fetch('/api/readers')).json();readers=Array.isArray(d)?d:(d.readers||[]);}catch(e){}
@@ -553,12 +578,24 @@ async function load(silent){
     // older API clients. An unused slot (start==end) renders as two empty fields rather than 0/0.
     const hm=rdr.ht_win_min||[0,0,0,0],nm=rdr.nt_win_min||[0,0,0,0];
     const hhmm=v=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
-    const pair=(a,b)=>a===b?['','']:[hhmm(a),hhmm(b)];
+    // 00:00-24:00 is "the whole day" and shows as the all-day box rather than as times a picker cannot hold
+    const DAYMIN=1440;
+    const pair=(a,b)=>(a===b||(a===0&&b===DAYMIN))?['','']:[hhmm(a),hhmm(b)];
+    const isAll=(a,b)=>a===0&&b===DAYMIN;
+    const all=[isAll(hm[0],hm[1]),isAll(hm[2],hm[3]),isAll(nm[0],nm[1]),isAll(nm[2],nm[3])];
     const w=[pair(hm[0],hm[1]),pair(hm[2],hm[3]),pair(nm[0],nm[1]),pair(nm[2],nm[3])];
     // type=time gives a real clock picker on phone and desktop; step=900 makes it offer quarter hours.
     // Where the browser has no time input it degrades to a text field, and typing "10:45" works too --
     // the gateway parses HH:MM, a bare hour and bare minutes alike (obi_parse_minute, tariff_window.h).
-    const hi=(id,v)=>'<input id="'+id+'" type=time step=900 value="'+v+'">';
+    const hi=(id,v,dis)=>'<input id="'+id+'" type=time step=900 value="'+v+'"'+(dis?' disabled':'')+'>';
+    // weekday chips per window (bit 0 = Monday, see reader_status of the firmware's OBI_DAYS_ALL) plus an
+    // "all day" box -- a time input cannot express 24:00, which is what a whole day needs.
+    const dchips=(id,mask)=>'<div class=dchips id="'+id+'" data-m="'+mask+'">'+
+      t('dayNames').map((d,i)=>'<button type=button class="dchip'+(((mask>>i)&1)?' on':'')+
+        '" onclick="dayTog(this)">'+d+'</button>').join('')+'</div>';
+    const allbox=(id,on,sId,eId)=>'<label class=allday><input type=checkbox id="'+id+'"'+(on?' checked':'')+
+      ' onchange="allDayTog(this,\''+sId+'\',\''+eId+'\')"><span>'+t('lAllDay')+'</span></label>';
+    const dm=rdr.ht_days||[127,127],nd=rdr.nt_days||[127,127];
     html+='<div class=card><h2>'+t('cNight')+'</h2>'+
      '<div><label>'+t('lMode')+'</label><select id=rmode onchange=tariffModeUi()>'+
       '<option value=0'+(mode===0?' selected':'')+'>'+t('mOff')+'</option>'+
@@ -580,12 +617,16 @@ async function load(silent){
        '<div><label>'+t('lNtPrice')+'</label><input id=rntp type=number step=1 min=0'+(rdr.nt_price_cent!=null?' value="'+rdr.nt_price_cent+'"':'')+'></div>'+
       '</div>'+
       '<div class=grid>'+
-       '<div><label>'+t('lHtWin1')+'</label>'+hi('rht0s',w[0][0])+hi('rht0e',w[0][1])+'</div>'+
-       '<div><label>'+t('lHtWin2')+'</label>'+hi('rht1s',w[1][0])+hi('rht1e',w[1][1])+'</div>'+
+       '<div><label>'+t('lHtWin1')+'</label>'+hi('rht0s',w[0][0],all[0])+hi('rht0e',w[0][1],all[0])+
+        allbox('rht0a',all[0],'rht0s','rht0e')+dchips('rht0d',dm[0])+'</div>'+
+       '<div><label>'+t('lHtWin2')+'</label>'+hi('rht1s',w[1][0],all[1])+hi('rht1e',w[1][1],all[1])+
+        allbox('rht1a',all[1],'rht1s','rht1e')+dchips('rht1d',dm[1])+'</div>'+
       '</div>'+
       '<div class=grid>'+
-       '<div><label>'+t('lNtWin1')+'</label>'+hi('rnt0s',w[2][0])+hi('rnt0e',w[2][1])+'</div>'+
-       '<div><label>'+t('lNtWin2')+'</label>'+hi('rnt1s',w[3][0])+hi('rnt1e',w[3][1])+'</div>'+
+       '<div><label>'+t('lNtWin1')+'</label>'+hi('rnt0s',w[2][0],all[2])+hi('rnt0e',w[2][1],all[2])+
+        allbox('rnt0a',all[2],'rnt0s','rnt0e')+dchips('rnt0d',nd[0])+'</div>'+
+       '<div><label>'+t('lNtWin2')+'</label>'+hi('rnt1s',w[3][0],all[3])+hi('rnt1e',w[3][1],all[3])+
+        allbox('rnt1a',all[3],'rnt1s','rnt1e')+dchips('rnt1d',nd[1])+'</div>'+
       '</div>'+
      '</div>'+
      '<div class=row><button onclick=saveReaderPrice()>'+t('bSavePrice')+'</button><span class=msg id=rpricemsg></span></div>'+
