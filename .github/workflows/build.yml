@@ -175,6 +175,13 @@ jobs:
           python3 splice_EMHeHZP.py
           python3 splice_EMHeHZP.py --sf9
 
+      - name: Build + splice (tariff registers 1.8.1/1.8.2)
+        working-directory: reader_firmware_mod
+        run: |
+          bash build.sh TARIFF
+          python3 splice_TARIFF.py
+          python3 splice_TARIFF.py --sf9
+
       # No stock v32 image in the repo: assemble and link only.
       - name: Build legacy v32 live hook
         working-directory: reader_firmware_mod/legacy_v32
@@ -192,6 +199,8 @@ jobs:
           cp reader_modded_89mock_v90_sf9.bin dist/
           cp reader_modded_89mock_v90_DWSB20_2TH_sf9.bin dist/
           cp reader_modded_89mock_v90_EMHeHZP_sf9.bin dist/
+          cp reader_modded_89mock_v90_TARIFF.bin dist/
+          cp reader_modded_89mock_v90_TARIFF_sf9.bin dist/
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7.0.2

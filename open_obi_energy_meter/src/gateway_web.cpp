@@ -423,6 +423,7 @@ static String readersJson() {
     { uint8_t pr = readerProblems(r);
       j += ",\"problems\":" + String(pr) + ",\"status\":" + jstr(obi_status_name(pr)); }
     j += ",\"import\":" + jnum(r.import_) + ",\"export\":" + jnum(r.export_) + ",\"power\":" + jnumS(r.power);
+    j += ",\"import_t1\":" + jnum(r.importT1) + ",\"import_t2\":" + jnum(r.importT2);
     j += ",\"power_calc\":" + jnumS(r.calcPower);
     j += ",\"has_data\":" + String(r.haveData ? "true" : "false");
     // today / month to date, for the optional dashboard tiles -- null until the clock is synced and a
@@ -3717,6 +3718,11 @@ static void publishDiscovery(const Reader &r) {
        "{% if value_json['import'] is not none %}{{ value_json['import'] }}{% endif %}", false},
     {"export",   "Export",    "energy",          "Wh",  "total_increasing",
        "{% if value_json['export'] is not none %}{{ value_json['export'] }}{% endif %}", false},
+    // the meter's own tariff registers -- only announced once the reader actually sends them (see below)
+    {"import_t1", "Import T1 (1.8.1)", "energy",    "Wh",  "total_increasing",
+       "{% if value_json['import_t1'] is not none %}{{ value_json['import_t1'] }}{% endif %}", false},
+    {"import_t2", "Import T2 (1.8.2)", "energy",    "Wh",  "total_increasing",
+       "{% if value_json['import_t2'] is not none %}{{ value_json['import_t2'] }}{% endif %}", false},
     {"power",    "Power",     "power",           "W",   "measurement",
        "{% if value_json['power'] is not none %}{{ value_json['power'] }}{% endif %}", false},
     {"power_calc", "Power (calculated)", "power", "W",  "measurement",
@@ -3781,7 +3787,10 @@ static void publishDiscovery(const Reader &r) {
     // again promptly instead of only at the next reconnect).
     bool is2Zone = !strcmp(d.key, "day_wh") || !strcmp(d.key, "night_wh");
     bool is3Zone = !strcmp(d.key, "ht_wh") || !strcmp(d.key, "st_wh") || !strcmp(d.key, "nt_wh");
-    if ((is2Zone && r.tariffMode != 1) || (is3Zone && r.tariffMode != 2)) {
+    // import_t1/import_t2 only exist for a reader running the TARIFF_REGS build that has delivered them;
+    // main.cpp re-announces (mqttDiscovered = false) the moment the first valid pair arrives.
+    bool isTariffReg = !strcmp(d.key, "import_t1") || !strcmp(d.key, "import_t2");
+    if ((is2Zone && r.tariffMode != 1) || (is3Zone && r.tariffMode != 2) || (isTariffReg && obi_na(r.importT1))) {
       mqtt.publish(topic.c_str(), "", true);
       continue;
     }
@@ -3962,7 +3971,7 @@ static void publishGatewayDiscovery() {
 // Mirrors the topics created by publishDiscovery() — keep the two lists in sync.
 static void clearDiscovery(const String &id) {
   String uid = "obi_" + id;
-  static const char *sensors[]  = {"import","export","power","power_calc","battery","rssi","snr","lastseen","id","uuid","type","firmware","hardware"};
+  static const char *sensors[]  = {"import","export","import_t1","import_t2","power","power_calc","battery","rssi","snr","lastseen","id","uuid","type","firmware","hardware"};
   static const char *binaries[] = {"infrared","paired","legacy","bootloader"};
   for (const char *k : sensors)  { String t = "homeassistant/sensor/"        + uid + "/" + k + "/config"; mqtt.publish(t.c_str(), "", true); }
   for (const char *k : binaries) { String t = "homeassistant/binary_sensor/" + uid + "/" + k + "/config"; mqtt.publish(t.c_str(), "", true); }
@@ -4151,6 +4160,9 @@ static void mqttService() {
       if (obi_na(r.export_))   strcpy(expBuf, "null"); else snprintf(expBuf, sizeof expBuf, "%lu", (unsigned long)r.export_);
       if (obi_na(r.power))     strcpy(pwBuf,  "null"); else snprintf(pwBuf,  sizeof pwBuf,  "%ld", (long)(int32_t)r.power);
       if (obi_na(r.calcPower)) strcpy(pwcBuf, "null"); else snprintf(pwcBuf, sizeof pwcBuf, "%ld", (long)(int32_t)r.calcPower);
+      char t1Buf[12], t2Buf[12];   // tariff registers 1.8.1/1.8.2 (TARIFF_REGS reader build only)
+      if (obi_na(r.importT1)) strcpy(t1Buf, "null"); else snprintf(t1Buf, sizeof t1Buf, "%lu", (unsigned long)r.importT1);
+      if (obi_na(r.importT2)) strcpy(t2Buf, "null"); else snprintf(t2Buf, sizeof t2Buf, "%lu", (unsigned long)r.importT2);
       char todayWhBuf[12], todayExpBuf[12], todayCostBuf[16], todayEarnBuf[16], rateBuf[10];
       if (haveToday) {
         snprintf(todayWhBuf, sizeof todayWhBuf, "%lu", (unsigned long)todayWh);
@@ -4167,6 +4179,7 @@ static void mqttService() {
       int n = snprintf(p, sizeof p,
         "{\"id\":\"%s\",\"uuid\":%s,\"type\":\"%s\",\"battery_mV\":%u,\"rssi\":%d,\"snr\":%.1f,"
         "\"infrared\":%s,\"import\":%s,\"export\":%s,\"power\":%s,\"power_calc\":%s,"
+        "\"import_t1\":%s,\"import_t2\":%s,"
         "\"softver\":%u,\"hardver\":%u,\"paired\":%s,\"legacy\":%s,\"bootloader\":%s,"
         "\"interval\":%u,\"age_s\":%lu,\"note\":%s,"
         "\"today_wh\":%s,\"today_exp_wh\":%s,\"today_cost\":%s,\"today_earn\":%s,"
@@ -4174,7 +4187,7 @@ static void mqttService() {
         "\"status\":\"%s\","
         "\"day_wh\":%lu,\"night_wh\":%lu,\"ht_wh\":%lu,\"st_wh\":%lu,\"nt_wh\":%lu}",
         id.c_str(), uuidBuf, typeName(r.devType), r.battery_mV, (int)r.lastRssi, (double)r.lastSnr,
-        (r.flags & 1) ? "true" : "false", impBuf, expBuf, pwBuf, pwcBuf,
+        (r.flags & 1) ? "true" : "false", impBuf, expBuf, pwBuf, pwcBuf, t1Buf, t2Buf,
         r.softver, r.hardver, r.haveKey ? "true" : "false", r.legacy ? "true" : "false",
         r.inBootloader ? "true" : "false",
         r.setInterval, (unsigned long)((millis() - r.lastSeenMs) / 1000), noteJson.c_str(),

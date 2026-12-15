@@ -147,3 +147,98 @@ entry_power_correct2:
     adds r1, #8
     pop  {pc}                  // return to sub_77B4 at 0x7804
 #endif
+
+#ifdef TARIFF_REGS
+// ==== Tariff registers 1.8.1 / 1.8.2 (DZG DWS76 xx.2T and other two-tariff SML meters) ====
+//
+// sub_B348 (reader_meter_v57.bin) is the SML energy-register lookup: it walks OBIS
+// 1-0:C.8.i*255 for i = 0..4 (C = 1 import, 2 export) via sub_C310, decodes each hit into a
+// 0x30-byte result (R = sp+0x18: R[4] = returned energy, R[0x10+i] = found flags,
+// R[0x18+4i] = value of register i in Wh, 0x7FFFFFFF if absent). Stock behaviour: as soon as
+// C.8.0 is found it copies R[0x18] to R[4] and LEAVES the loop -- the tariff registers are
+// never even looked at. Only when C.8.0 is missing does it sum C.8.1..C.8.4 into R[4].
+//
+// entry_tariff_loop replaces `cmp r4,#0 ; beq 0xB406` at 0xB3E8 (r0 = decoded value of
+// register r4, r4 = i). It keeps the stock result (R[4] = C.8.0 when present, else the sum)
+// but lets the loop run on, and stashes the import tariff values 1.8.1/1.8.2 in RAM.
+// Returns to 0xB3EC (stock "add to sum") or 0xB3F2 (loop increment) by adjusting LR.
+//
+// entry_tariff_tx replaces `mov r0,r5 ; pop {r4,r5,r6,pc}` at 0x69E8, the tail of the energy
+// payload serializer sub_68DA (r4 = output buffer, 32 bytes, crc16 over [2:22] already
+// written). If the stash is valid it appends 1.8.1 at [22:26] and 1.8.2 at [26:30], both
+// big-endian Wh, and returns length 30 (padded to 32 for TEA by the caller) instead of 22.
+// The [0:22] layout and its CRC are untouched, so an unmodified gateway keeps decoding it.
+//
+// Stash: the 12 bytes 0x20001020-0x2000102B, addressed as TARIFF_STASH+4..+15 so the register index
+// i (1, 2) scales straight to the offset (4*i). Next to the empirically safe 0x20001000-0x20001013
+// scratch area of the FIX_NEGATIVE_POWER variant; inside the 2 KB stack block, ~1.7 KB below its top.
+// The magic word sits at the highest address: a stack dipping this deep clobbers it before the values.
+.equ TARIFF_STASH, 0x2000101C   // +4 = 1.8.1, +8 = 1.8.2, +12 = magic
+.equ TARIFF_MAGIC, 0x54415246      // "TARF"
+
+.section .text.entry_tariff_loop, "ax", %progbits
+.global entry_tariff_loop
+.thumb_func
+entry_tariff_loop:
+    mov  r1, sp
+    ldrb r2, [r1, #0x12]        // OBIS C byte of the lookup template: 1 = import, 2 = export
+    ldr  r3, =TARIFF_STASH
+    cmp  r4, #0
+    bne  1f
+    // i == 0: C.8.0 found (stock would leave the loop here)
+    str  r0, [sp, #0x1c]        // R[4] = C.8.0, exactly what the stock exit path stores
+    cmp  r2, #1
+    bne  3f
+    ldr  r2, =0x7FFFFFFF        // new import telegram: tariffs n/a until seen again
+    str  r2, [r3, #4]
+    str  r2, [r3, #8]
+    ldr  r2, =TARIFF_MAGIC
+    str  r2, [r3, #12]
+    b    3f
+1:  // i > 0
+    cmp  r2, #1
+    bne  2f
+    cmp  r4, #2
+    bhi  2f
+    lsls r2, r4, #2
+    str  r0, [r3, r2]           // stash+4 = 1.8.1, stash+8 = 1.8.2
+2:  add  r2, sp, #0x28          // R[0x10]: was C.8.0 found?
+    ldrb r2, [r2]
+    cmp  r2, #0
+    bne  3f
+    bx   lr                     // no C.8.0: stock summing at 0xB3EC
+3:  mov  r1, lr
+    adds r1, #6                 // 0xB3EC -> 0xB3F2 (adds r4,#1 ; loop)
+    bx   r1
+.ltorg
+
+.section .text.entry_tariff_tx, "ax", %progbits
+.global entry_tariff_tx
+.thumb_func
+entry_tariff_tx:
+    ldr  r3, =TARIFF_STASH
+    ldr  r2, [r3, #12]
+    ldr  r1, =TARIFF_MAGIC
+    movs r0, #22
+    cmp  r2, r1
+    bne  9f
+    ldr  r1, [r3, #4]           // 1.8.1 -> [22:26] BE
+    lsrs r2, r1, #24
+    strb r2, [r4, #22]
+    lsrs r2, r1, #16
+    strb r2, [r4, #23]
+    lsrs r2, r1, #8
+    strb r2, [r4, #24]
+    strb r1, [r4, #25]
+    ldr  r1, [r3, #8]           // 1.8.2 -> [26:30] BE
+    lsrs r2, r1, #24
+    strb r2, [r4, #26]
+    lsrs r2, r1, #16
+    strb r2, [r4, #27]
+    lsrs r2, r1, #8
+    strb r2, [r4, #28]
+    strb r1, [r4, #29]
+    movs r0, #30
+9:  pop  {r4, r5, r6, pc}       // unwind sub_68DA's push {r4,r5,r6,lr}
+.ltorg
+#endif

@@ -428,6 +428,10 @@ JSON above; each discovery entity just points a `value_template` at one of its f
 - Entities created per reader (grouped under one device *"OBI meter ‹id›"*):
   - **Sensors**: Import, Export (energy, **Wh**, `total_increasing`), Power (W); plus diagnostics Battery (V),
     RSSI (dBm), Last seen (s), UUID, Type, Firmware and Hardware (shown separately, e.g. FW 57 / HW 6).
+  - **Import T1 (1.8.1), Import T2 (1.8.2)** (energy, **Wh**, `total_increasing`) — the meter's own tariff
+    registers, only for a reader running `reader_modded_89mock_v90_TARIFF.bin` on a two-tariff meter
+    (see [reader_firmware_mod](../reader_firmware_mod/README.md)). Announced once the first valid pair
+    arrives; also in the MQTT state and `/api/readers` as `import_t1` / `import_t2` (`null` otherwise).
   - **Binary sensors** (diagnostic): Optical sensor, Paired, Legacy protocol, Bootloader mode.
   - **Number — Upload interval**: writes seconds to `‹base›/‹id›/set_interval`, so you can change the interval
     straight from Home Assistant (1–65535 s).
@@ -996,6 +1000,11 @@ bleibt die eine JSON oben; jede Discovery-Entity zeigt nur mit einem `value_temp
 - Pro Reader angelegte Entities (gruppiert unter einem Gerät *„OBI meter ‹id›"*):
   - **Sensoren**: Import, Export (energy, **Wh**, `total_increasing`), Power (W); dazu als Diagnose Batterie (V),
     RSSI (dBm), Last seen (s), UUID, Type, Firmware und Hardware (getrennt, z. B. FW 57 / HW 6).
+  - **Import T1 (1.8.1), Import T2 (1.8.2)** (energy, **Wh**, `total_increasing`) — die zählereigenen
+    Tarifregister, nur bei einem Reader mit `reader_modded_89mock_v90_TARIFF.bin` an einem Zweitarifzähler
+    (siehe [reader_firmware_mod](../reader_firmware_mod/de/README.md)). Werden angelegt, sobald das erste
+    gültige Wertepaar ankommt; außerdem im MQTT-State und in `/api/readers` als `import_t1` / `import_t2`
+    (sonst `null`).
   - **Binärsensoren** (Diagnose): Optical sensor, Paired, Legacy protocol, Bootloader mode.
   - **Number — Upload interval**: schreibt Sekunden auf `‹base›/‹id›/set_interval`, sodass du das Intervall
     direkt aus Home Assistant ändern kannst (1–65535 s).

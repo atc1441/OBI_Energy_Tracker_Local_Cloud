@@ -20,6 +20,8 @@ SECTIONS
     KEEP(*(.text.entry_sxtb8_fix))
     KEEP(*(.text.entry_power_correct))
     KEEP(*(.text.entry_power_correct2))
+    KEEP(*(.text.entry_tariff_loop))
+    KEEP(*(.text.entry_tariff_tx))
     *(.text*)
     *(.rodata*)
   } > HOOKS
