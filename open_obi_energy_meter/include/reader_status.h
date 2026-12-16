@@ -24,6 +24,22 @@ enum {
                                     // dead reader for half a day
 #define OBI_BATTERY_LOW_MV  2600   // backstop for readers that never raise their own low-power flag
 
+// The reader runs on two AA cells in series, so its voltage says roughly how much is left: fresh alkaline
+// is ~1.5 V a cell (3000 mV) and a cell is done at ~1.1 V (2200 mV). Lithium AAs start higher and simply
+// read 100 % for a while. A linear map between those two points is as good as it gets without a discharge
+// curve per chemistry, and it is what Home Assistant wants for a battery level (issue #137).
+// 0 mV means the reader has not reported a battery at all yet -- that is "unknown", not "empty", so the
+// callers check for it before asking.
+#define OBI_BATTERY_EMPTY_MV 2200
+#define OBI_BATTERY_FULL_MV  3000
+
+static inline uint8_t obi_battery_pct(uint16_t battery_mV) {
+  if (battery_mV <= OBI_BATTERY_EMPTY_MV) return 0;
+  if (battery_mV >= OBI_BATTERY_FULL_MV) return 100;
+  uint32_t span = OBI_BATTERY_FULL_MV - OBI_BATTERY_EMPTY_MV;
+  return (uint8_t)(((uint32_t)(battery_mV - OBI_BATTERY_EMPTY_MV) * 100u + span / 2u) / span);
+}
+
 // How long a reader on this interval may stay quiet before something is wrong.
 static inline uint32_t obi_silent_limit_s(uint16_t interval_s) {
   uint32_t lim = (uint32_t)interval_s * OBI_SILENT_MISSES;

@@ -412,6 +412,8 @@ static String readersJson() {
     j += ",\"legacy\":" + String(r.legacy ? "true" : "false");
     j += ",\"softver\":" + String(r.softver) + ",\"hardver\":" + String(r.hardver);
     j += ",\"battery_mV\":" + String(r.battery_mV);
+    // ...and as a level, by the one mapping in reader_status.h; null while nothing was ever reported
+    j += ",\"battery_pct\":" + (r.battery_mV ? String((unsigned)obi_battery_pct(r.battery_mV)) : String("null"));
     j += ",\"rssi\":" + String((int)r.lastRssi);
     j += ",\"snr\":" + String(r.lastSnr, 1);
     j += ",\"infrared\":" + String((r.flags & 1) ? "true" : "false");
@@ -3729,6 +3731,13 @@ static void publishDiscovery(const Reader &r) {
        "{% if value_json['power_calc'] is not none %}{{ value_json['power_calc'] }}{% endif %}", false},
     {"battery",  "Battery",   "voltage",         "V",   "measurement",
        "{{ (value_json['battery_mV']|float(0))/1000 }}", true},
+    // A battery LEVEL, which is what Home Assistant shows on the device card and what an automation can
+    // compare against (issue #137). Deliberately a SECOND entity: changing the voltage sensor's unit would
+    // break the long-term statistics of everyone already recording it. Diagnostic like the voltage, which
+    // is where Home Assistant itself puts a battery. An empty render leaves the state alone, so a reader
+    // that has never sent a battery reads "unknown" rather than "empty".
+    {"battery_pct", "Battery level", "battery",      "%",   "measurement",
+       "{% if value_json['battery_pct'] is not none %}{{ value_json['battery_pct'] }}{% endif %}", true},
     {"rssi",     "RSSI",      "signal_strength", "dBm", "measurement",
        "{{ value_json['rssi'] }}", true},
     {"snr",      "SNR",       nullptr,           "dB",  "measurement",   // no signal_strength dc: that forces dBm; SNR is dB
@@ -4152,6 +4161,9 @@ static void mqttService() {
       // payload's earlier String-concatenation version was in place, publishing every second). A stack
       // buffer costs zero heap and creates zero fragmentation, however often this runs.
       String noteJson = jstr(r.note);   // free text -- must be escaped, not pasted in raw
+      char battPctBuf[8];
+      if (r.battery_mV) snprintf(battPctBuf, sizeof battPctBuf, "%u", (unsigned)obi_battery_pct(r.battery_mV));
+      else strcpy(battPctBuf, "null");
       char uuidBuf[42];
       if (r.haveUuid) { String u = uuidStr(r.uuid); snprintf(uuidBuf, sizeof uuidBuf, "\"%s\"", u.c_str()); }
       else strcpy(uuidBuf, "null");
@@ -4181,6 +4193,7 @@ static void mqttService() {
         "\"infrared\":%s,\"import\":%s,\"export\":%s,\"power\":%s,\"power_calc\":%s,"
         "\"import_t1\":%s,\"import_t2\":%s,"
         "\"softver\":%u,\"hardver\":%u,\"paired\":%s,\"legacy\":%s,\"bootloader\":%s,"
+        "\"battery_pct\":%s,"
         "\"interval\":%u,\"age_s\":%lu,\"note\":%s,"
         "\"today_wh\":%s,\"today_exp_wh\":%s,\"today_cost\":%s,\"today_earn\":%s,"
         "\"tariff_mode\":%u,\"tariff_zone\":\"%s\",\"tariff_rate_cent\":%s,"
@@ -4189,7 +4202,7 @@ static void mqttService() {
         id.c_str(), uuidBuf, typeName(r.devType), r.battery_mV, (int)r.lastRssi, (double)r.lastSnr,
         (r.flags & 1) ? "true" : "false", impBuf, expBuf, pwBuf, pwcBuf, t1Buf, t2Buf,
         r.softver, r.hardver, r.haveKey ? "true" : "false", r.legacy ? "true" : "false",
-        r.inBootloader ? "true" : "false",
+        r.inBootloader ? "true" : "false", battPctBuf,
         r.setInterval, (unsigned long)((millis() - r.lastSeenMs) / 1000), noteJson.c_str(),
         todayWhBuf, todayExpBuf, todayCostBuf, todayEarnBuf,
         r.tariffMode, tv ? tariffZoneName(r, tnow) : "n/a", rateBuf,

@@ -72,8 +72,36 @@ static void the_reported_case() {
   assert(!strcmp(obi_status_name(OBI_PROB_MISSING), "missing"));
 }
 
+static void battery_level() {
+  // the two ends of the map, and the clamps beyond them (issue #137)
+  assert(obi_battery_pct(2200) == 0);
+  assert(obi_battery_pct(2100) == 0);
+  assert(obi_battery_pct(0) == 0);          // "never reported" -- callers must check that themselves
+  assert(obi_battery_pct(3000) == 100);
+  assert(obi_battery_pct(3200) == 100);     // lithium AAs start above the top and just read full
+  assert(obi_battery_pct(5100) == 100);     // the highest the reader's 20 mV-per-step field can express
+  // linear in between, rounded to the nearest percent
+  assert(obi_battery_pct(2600) == 50);
+  assert(obi_battery_pct(2400) == 25);
+  assert(obi_battery_pct(2800) == 75);
+  assert(obi_battery_pct(2980) == 98);      // the voltage from the report in issue #131
+  assert(obi_battery_pct(2201) == 0);       // ...rounding never leaves the 0..100 range
+  assert(obi_battery_pct(2999) == 100);
+  // monotonic across every value the reader can send, and never out of range
+  int prev = -1;
+  for (uint32_t mv = 0; mv <= 5100; mv += 20) {
+    int p = obi_battery_pct((uint16_t)mv);
+    assert(p >= 0 && p <= 100);
+    assert(p >= prev);
+    prev = p;
+  }
+  // the low-battery warning sits inside the mapped range, so a warning always comes with a plausible level
+  assert(obi_battery_pct(OBI_BATTERY_LOW_MV) > 0 && obi_battery_pct(OBI_BATTERY_LOW_MV) < 100);
+}
+
 int main() {
   silent_limit();
+  battery_level();
   live_reader_verdicts();
   missing_grace();
   the_reported_case();

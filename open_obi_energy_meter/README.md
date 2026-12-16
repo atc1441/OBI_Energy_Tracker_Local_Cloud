@@ -338,10 +338,14 @@ For BTHome, the receiving Bluetooth proxy matters too: ESPHome's default passive
 
 - **Publish**: every reader is published as JSON to `‹base›/‹id›` (e.g. `obi/gateway/d70c9a`):
   ```json
-  {"id":"d70c9a","uuid":"…","type":"meter","battery_mV":3080,"rssi":-74,
+  {"id":"d70c9a","uuid":"…","type":"meter","battery_mV":3080,"battery_pct":98,"rssi":-74,
    "infrared":true,"import":83049758,"export":875840,"power":null,
    "softver":57,"hardver":6,"paired":true,"legacy":false,"bootloader":false,"interval":30,"age_s":5}
   ```
+- **Battery**: `battery_mV` is what the reader reports; `battery_pct` maps it linearly onto the two AA
+  cells it runs on (2200 mV empty, 3000 mV full, clamped, `null` while none was ever reported). Home
+  Assistant gets both: the voltage, and a **Battery level** with device class `battery` that it shows as
+  the reader's battery ([#137](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/137)).
 - **Availability**: an LWT topic `‹base›/status` carries `online` / `offline` (the broker publishes
   `offline` if the gateway drops), so Home Assistant marks the entities *unavailable* automatically.
 - **Per-reader availability**: each reader additionally gets a retained `‹base›/‹id›/status` topic. A reader
@@ -907,10 +911,14 @@ Bei BTHome zählt auch der empfangende Bluetooth-Proxy: ESPHomes Standard-Scanfe
 
 - **Publish**: jeder Reader wird als JSON an `‹base›/‹id›` publiziert (z. B. `obi/gateway/d70c9a`):
   ```json
-  {"id":"d70c9a","uuid":"…","type":"meter","battery_mV":3080,"rssi":-74,
+  {"id":"d70c9a","uuid":"…","type":"meter","battery_mV":3080,"battery_pct":98,"rssi":-74,
    "infrared":true,"import":83049758,"export":875840,"power":null,
    "softver":57,"hardver":6,"paired":true,"legacy":false,"bootloader":false,"interval":30,"age_s":5}
   ```
+- **Batterie**: `battery_mV` ist der Rohwert des Readers; `battery_pct` rechnet ihn linear auf die zwei
+  AA-Zellen um (2200 mV leer, 3000 mV voll, begrenzt, `null` solange nie etwas gemeldet wurde). Home
+  Assistant bekommt beides: die Spannung und einen **Battery level** mit Device-Class `battery`, den es als
+  Batterie des Readers anzeigt ([#137](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/137)).
 - **Verfügbarkeit**: ein LWT-Topic `‹base›/status` trägt `online` / `offline` (der Broker sendet `offline`,
   wenn das Gateway wegfällt), sodass Home Assistant die Entities automatisch als *nicht verfügbar* markiert.
 - **Verfügbarkeit pro Reader**: zusätzlich bekommt jeder Reader ein retained Topic `‹base›/‹id›/status`. Bleiben

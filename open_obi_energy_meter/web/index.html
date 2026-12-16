@@ -388,7 +388,9 @@ function boxInner(k,r){                     // the label + value markup for one 
  if(k=='imp') return `<div class="l">${L.imp}</div>${valE(r.import)}`;
  if(k=='exp') return `<div class="l">${L.exp}</div>${valE(r.export)}`;
  if(k=='pow') return `<div class="l">${L.pow}</div>${val(r.power,'W')}`;
- if(k=='batt'){const p=Math.max(0,Math.min(100,Math.round((r.battery_mV-2400)/8)));
+ // the level comes from the firmware (reader_status.h), so the bar, the HA entity and the low-battery
+ // warning all agree on one mapping -- see issue #137
+ if(k=='batt'){const p=r.battery_pct==null?0:r.battery_pct;
   return `<div class="l">${L.batt}</div><span class="v">${(r.battery_mV/1000).toFixed(2)} <small>V</small></span><div class="batt"><i style="width:${p}%;background:${bcol(p)}"></i></div>`;}
  if(k=='opt'){const sens=r.infrared?`<span class="dot on"></span>${L.active}`:`<span class="dot idle"></span>${L.nosig}`;
   return `<div class="l">${L.opt}</div><span class="v" style="font-size:13px">${sens}</span>`;}
