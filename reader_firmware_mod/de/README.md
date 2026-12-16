@@ -37,12 +37,16 @@ FPU) und splicen das Ergebnis in die Firmware.
   Integer8-kodierenden Zähler getestet.
 - `reader_modded_89mock_v90_TARIFF.bin` — die int24-/Int16-Fixe plus die
   **Tarifregister 1.8.1/1.8.2** (siehe „Tarifregister" unten), gebaut per
-  `./build.sh TARIFF && python splice_TARIFF.py`. Für Zweitarifzähler
-  (HT/NT, z. B. DZG DWS76xx.2T): Der Payload enthält neben 1.8.0 auch die
-  zählereigenen Register 1.8.1 und 1.8.2, ein Gateway mit
-  Tarifregister-Unterstützung zeigt sie als Import T1/T2. Live verifiziert
-  an einem DZG DWS7612.2T. `reader_modded_89mock_v90_TARIFF_sf9.bin` ist
-  dasselbe plus SF9.
+  `./build.sh TARIFF && python splice_TARIFF.py`. Diese Datei statt der
+  reinen Variante an einem **Zweitarifzähler** (HT/NT, z. B. DZG
+  DWS76xx.2T) flashen, wenn neben der Summe 1.8.0 auch die zählereigenen
+  Register 1.8.1/1.8.2 gebraucht werden: Das Gateway (ab v1.2.93) zeigt sie
+  dann als Import T1/T2. Nur das Gateway zu aktualisieren reicht nicht —
+  Original- und reine Reader senden diese Register nie. Die DWSB20.2TH- und
+  EMH-eHZ-P-Fixe sind nicht enthalten; die Varianten lassen sich nicht
+  kombinieren. Live verifiziert an einem DZG DWS7612.2T.
+  `reader_modded_89mock_v90_TARIFF_sf9.bin` ist dasselbe plus SF9. Siehe
+  „Verwendung" im Tarifregister-Abschnitt unten.
 - `reader_modded_89mock_v90_sf9.bin` / `reader_modded_89mock_v90_DWSB20_2TH_sf9.bin` /
   `reader_modded_89mock_v90_EMHeHZP_sf9.bin` — die drei Builds oben, jeweils plus den
   LoRa-SF7→SF9-Patch (siehe „LoRa-SF9-Option" unten). **Opt-in, nicht unterstützt, verkürzt die
@@ -538,6 +542,24 @@ sobald C.8.0 gefunden ist (nur wenn C.8.0 fehlt, summiert er C.8.1..4).
 - Verifiziert per Emulation von `sub_B348` und `sub_68DA` (Unicorn) mit einem aufgezeichneten
   DWS7612.2T-Telegramm, danach live an diesem Zähler: In jedem Frame galt 1.8.1 + 1.8.2 = 1.8.0, und
   die Werte stimmten mit der Zähleranzeige überein.
+
+### Verwendung
+
+1. **Zähler:** Er muss 1.8.1/1.8.2 über die optische Schnittstelle ausgeben. Prüfe, ob das Display sie
+   anzeigt; viele Zähler senden den vollen Datensatz nur mit erweiterter Info und ohne PIN-Sperre (DZG:
+   *InF on*, *PIn OFF*, siehe Zählerhandbuch).
+2. **Gateway:** v1.2.93 oder neuer.
+3. **Reader:** `reader_modded_89mock_v90_TARIFF.bin` aus dem aktuellen Release laden und über das
+   Reader-OTA des Gateways flashen (Dashboard → Reader → *Flash firmware*, siehe
+   [Reader-Firmware-OTA über LoRa](../../open_obi_energy_meter/README.md#reader-firmware-ota-über-lora)).
+4. Nach dem nächsten Energie-Report enthalten `/api/readers` und der MQTT-State `import_t1` /
+   `import_t2`, und Home Assistant bekommt die Sensoren *Import T1 (1.8.1)* und *Import T2 (1.8.2)*.
+   Bleiben sie `null`, sendet der Zähler die Register nicht (Schritt 1). Das Funk-Log des Gateways
+   (`/radio`) zeigt, was der Reader sendet: Ein TARIFF-Reader hängt an jeden Energie-Frame
+   `[22:26]t1=… [26:30]t2=…` an.
+
+Welches Register HT und welches NT ist, hängt von Zähler und Netzbetreiber ab — beim getesteten
+DWS7612.2T ist 1.8.1 der NT. Vor dem Zuordnen der Preise prüfen, welches tagsüber zählt.
 
 ## LoRa-SF9-Option (2026-07-21) — mehr Reichweite, kürzere Akkulaufzeit des Readers, opt-in und ohne Support
 

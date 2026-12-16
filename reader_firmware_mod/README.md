@@ -37,11 +37,15 @@ result into the firmware.
   meter.
 - `reader_modded_89mock_v90_TARIFF.bin` — the int24/Int16 fixes plus the
   **tariff registers 1.8.1/1.8.2** (see "Tariff registers" below), built by
-  `./build.sh TARIFF && python splice_TARIFF.py`. For two-tariff meters
-  (HT/NT, e.g. DZG DWS76xx.2T): the payload carries the meter's own 1.8.1
-  and 1.8.2 next to 1.8.0, and a gateway with tariff-register support
-  shows them as Import T1/T2. Live-verified on a DZG DWS7612.2T.
-  `reader_modded_89mock_v90_TARIFF_sf9.bin` is the same plus SF9.
+  `./build.sh TARIFF && python splice_TARIFF.py`. Flash this instead of the
+  plain variant on a **two-tariff meter** (HT/NT, e.g. DZG DWS76xx.2T) if
+  you want the meter's own 1.8.1/1.8.2 next to the 1.8.0 total: the gateway
+  (v1.2.93 or newer) then shows them as Import T1/T2. Updating the gateway
+  alone is not enough — the stock and plain readers never send these
+  registers. It does not include the DWSB20.2TH or EMH eHZ-P fixes; the
+  variants cannot be combined. Live-verified on a DZG DWS7612.2T.
+  `reader_modded_89mock_v90_TARIFF_sf9.bin` is the same plus SF9. See
+  "Using it" in the tariff section below.
 - `reader_modded_89mock_v90_sf9.bin` / `reader_modded_89mock_v90_DWSB20_2TH_sf9.bin` /
   `reader_modded_89mock_v90_EMHeHZP_sf9.bin` — the three builds above, each plus the
   LoRa SF7→SF9 patch (see "LoRa SF9 option" below). **Opt-in, unsupported, shortens reader
@@ -497,6 +501,23 @@ is found (it only sums C.8.1..4 when C.8.0 is missing).
 - Verified by emulating `sub_B348` and `sub_68DA` (Unicorn) against a recorded DWS7612.2T telegram,
   then live on that meter: every frame satisfied 1.8.1 + 1.8.2 = 1.8.0, and the values matched the
   meter display.
+
+### Using it
+
+1. **Meter:** it must put 1.8.1/1.8.2 on its optical interface. Check that the meter display shows them;
+   many meters only send the full data set with the extended info enabled and the PIN lock off (DZG:
+   *InF on*, *PIn OFF*, see the meter manual).
+2. **Gateway:** v1.2.93 or newer.
+3. **Reader:** download `reader_modded_89mock_v90_TARIFF.bin` from the latest release and flash it via
+   the gateway's reader OTA (dashboard → reader → *Flash firmware*, see
+   [Reader firmware OTA over LoRa](../open_obi_energy_meter/README.md#reader-firmware-ota-over-lora)).
+4. After the next energy report, `/api/readers` and the MQTT state carry `import_t1` / `import_t2`, and
+   Home Assistant gets the sensors *Import T1 (1.8.1)* and *Import T2 (1.8.2)*. If they stay `null`,
+   the meter does not send them (step 1). The gateway's radio log (`/radio`) shows what the reader
+   sends: a TARIFF reader adds `[22:26]t1=… [26:30]t2=…` to each energy frame.
+
+Which register is HT and which NT depends on the meter and the grid operator — on the DWS7612.2T used
+for testing, 1.8.1 is NT. Check which one counts during the day before assigning prices.
 
 ## LoRa SF9 option (2026-07-21) — longer range, shorter reader battery life, opt-in and unsupported
 

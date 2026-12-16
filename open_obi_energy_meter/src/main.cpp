@@ -376,7 +376,7 @@ static void hexdump(const uint8_t *p, size_t n) {
 // ---- live radio log ring buffer (served by the /radio web page) ------------
 static const int RAW_MAX = 255;   // store the whole packet (LoRa RX buffer is 256 B) so nothing is truncated
 static const int DEC_MAX = 32;    // decrypted energy payload is at most ~24 B (1.2.x layout); some headroom
-static const int DECINFO_MAX = 150;  // fits describeEnergy()'s longest formatted string
+static const int DECINFO_MAX = 192;  // fits describeEnergy()'s longest formatted string, incl. the t1/t2 suffix
 struct Rlog { uint32_t seq, ms; char dir; uint8_t h[3]; int16_t cmd, len, rssi, snr; char note[20];
               uint8_t rawLen; uint8_t raw[RAW_MAX];
               uint8_t decLen; uint8_t dec[DEC_MAX];      // dec: TEA-decrypted energy payload, if any (see gw_radio_log_dec)
