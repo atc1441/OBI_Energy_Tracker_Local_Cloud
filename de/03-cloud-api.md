@@ -43,7 +43,7 @@ Nur **prod** ist öffentlich erreichbar; stage/dev sind intern.
 | Analytics | GET | `/analytics/{a}/{b}/forecast` · `/{c}/standby` |
 | Energy‑Consumers | GET/POST/PUT/DELETE | `/energy-consumers/{id}` |
 
-## Woher die Geräte‑Secrets kommen
+## Woher die Geräte‑Secrets kommen <a id="woher-die-geräte-secrets-kommen"></a>
 - **`/bluetooth-challenges`** gibt den **16‑Byte‑TEA‑Key** des Geräts zurück, das per
   `btChallengeId = OBI-XXXXXX` (sein BLE‑Advertising‑Name) benannt wird. In der Praxis braucht das nur ein
   gültiges OBI‑Login **plus den BLE‑Namen** — der Endpunkt prüft **nicht**, ob das Gerät auf deinem Konto
@@ -60,7 +60,7 @@ Telemetrie und OTA laufen über MQTT‑Topics (siehe [03-firmware-layout.md](03-
 Fleet‑Provisioning nutzt `$aws/certificates/create/json` und
 `$aws/provisioning-templates/<template>/provision/json`.
 
-## Telemetrie‑Payloads (dekodiert — an echtem Gerät bestätigt)
+## Telemetrie‑Payloads (dekodiert — an echtem Gerät bestätigt) <a id="telemetrie-payloads-dekodiert--an-echtem-gerät-bestätigt"></a>
 Alle Telemetrie ist **JSON** (nicht binär). Drei Formen:
 
 **Bridge‑State / Heartbeat** → `$aws/rules/EnergyTrackingBridge[Heartbeat]/<UUID>/state`
@@ -82,7 +82,7 @@ Alle Telemetrie ist **JSON** (nicht binär). Drei Formen:
 > `null` war. Die `1.0.x`‑Form oben ist, was dieses Repo primär dokumentiert; Feldnamen auf `1.2.x`
 > gegenprüfen.
 
-#### Firmware‑1.2.x‑Telemetrie, reversed (schema_version 2)
+#### Firmware‑1.2.x‑Telemetrie, reversed (schema_version 2) <a id="firmware-12x-telemetrie-reversed-schema_version-2"></a>
 Dekodiert aus den 1.2.1‑Buildern `mqtt_build_bridge_state_v12`, `mqtt_build_outlet_state` und dem Sensor‑
 Publisher. Der Geräte‑Typ in `paired_devices[].device` ist `"meter"` (Typ `0x10`) oder `"outlet"` (`0x11`).
 
@@ -133,7 +133,7 @@ Reader; `power` kommt meist in den „full/live"‑Frames. Die **Einheit** von `
 den Rohwert mit dem 1.8.0‑Stand deines Zählers vergleichst (Roh‑Register, je nach Zähler Wh oder 0.001 kWh).
 Beispielwerte oben sind Platzhalter/illustrativ.
 
-## Downlink‑Kommandos (Cloud → Gerät)
+## Downlink‑Kommandos (Cloud → Gerät) <a id="downlink-kommandos-cloud--gerät"></a>
 Das Gerät **abonniert** auch Command‑Topics und reagiert auf das dort gepublishte JSON. Vollständig
 reversed und verifiziert ist die **Änderung des Reader‑Upload‑Intervalls** (wie oft die Zählerwerte
 gepusht werden — die „300 s").

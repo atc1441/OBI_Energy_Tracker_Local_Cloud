@@ -55,7 +55,7 @@ JTAG. Consequence for custom firmware: you cannot flash directly — a modified 
 through the **cloud OTA path** (mechanism 1 above), which is why self-hosting the cloud is the route to
 custom firmware. No flash-encryption strings are present in the app image.
 
-## MQTT topics (structure, placeholders for ids)
+## MQTT topics (structure, placeholders for ids) <a id="mqtt-topics"></a>
 ```
 cmd|dt /energy-tracking/bridge/<UUID>/sensor/<UUID>/state/live[-ack]
 cmd|dt /energy-tracking/bridge/<UUID>/sensor/<UUID>/upload-interval-change-*

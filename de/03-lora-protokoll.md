@@ -3,7 +3,7 @@
 Reader (BAT32G135) und Gateway (ESP32‑C3) tauschen geframte Nachrichten per LoRa. Das ist **Protokoll 0**
 des internen Dispatch.
 
-## Frame‑Format
+## Frame‑Format <a id="frame-format"></a>
 ```
 Byte 0..2 : handle (3 Byte, KLARTEXT)     ← Sensor-ID; zugleich Schlüsselquelle
 Byte 3    : [typ:2 Bit][cmd:6 Bit]         ┐ XOR-"verschlüsselt"
@@ -108,7 +108,7 @@ wird als `EnergyTrackingOutlet/…/state` published — Schema in
 [03-cloud-api.md](03-cloud-api.md#firmware-12x-telemetrie-reversed-schema_version-2). Auf 1.2.x sind diese
 Frames **TEA‑verschlüsselt** (siehe ECDH‑Sektion).
 
-## ECDH — cmd 32 (**der eigentliche LoRa‑Key auf v32 UND 1.2.x**)
+## ECDH — cmd 32 (**der eigentliche LoRa‑Key auf v32 UND 1.2.x**) <a id="ecdh--cmd-32-der-eigentliche-lora-key-auf-v32-und-12x"></a>
 Der Reader sendet einen 64‑Byte‑P‑256‑Public‑Key; das Gateway antwortet mit seinem eigenen 64‑Byte‑Key,
 berechnet ein 32‑Byte‑Shared‑Secret und setzt `key_ready`. **`key_ready` gated die Annahme von
 Energiedaten** (kein Exchange → Daten verworfen), der Handshake ist also immer *Pflicht*.
@@ -143,7 +143,7 @@ Da cmd 21 keine Bindung braucht und der XOR‑Key öffentlich ist, kann das gesp
 nahen Funkgerät Block für Block gezogen werden — relevant, wenn du die Reader‑FW extrahieren/ersetzen willst
 (siehe [05-lora-direkt.md](05-lora-direkt.md)).
 
-## Radio‑Einstellungen (reversed aus `reader_v1.2.1` — exakte Werte)
+## Radio‑Einstellungen (reversed aus `reader_v1.2.1` — exakte Werte) <a id="radio-einstellungen-reversed-aus-reader_v121--exakte-werte"></a>
 Der Reader nutzt die **Semtech‑SX126x‑HAL** (`RadioInit`/`RadioSetTxConfig`/`RadioSetRxConfig`,
 `sx126x_write_command` Opcodes `0x86`/`0x8B`/`0x8C`). `radio_init_config` setzt **einen festen Kanal** und
 identische TX/RX‑Modulation — direkt aus den Init‑Argumenten dekodiert:

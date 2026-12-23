@@ -1,4 +1,4 @@
-<a name="english"></a>
+<a id="english"></a>
 # Open OBI Energy Meter — ESP32 + SX1262 LoRa gateway
 
 Optional encrypted BLE power output in normal gateway builds (disabled by default):
@@ -565,7 +565,7 @@ reset required.
 - Reader firmware in IDA (bring your own dump): [`../firmware/`](../firmware/)
 
 ---
-<a name="deutsch"></a>
+<a id="deutsch"></a>
 # Open OBI Energy Meter — ESP32 + SX1262 LoRa-Gateway  🇩🇪
 
 Eine **eigenständige Firmware** für beliebige ESP32 + Semtech SX1262, die die **OBI/heyOBI-Bridge komplett

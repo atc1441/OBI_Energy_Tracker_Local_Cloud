@@ -69,7 +69,7 @@ frame key** (`sensor_bind_do` → `lora_derive_framekey`). Response:
 { "type": "SensorBind", "data": { "uuid": "<reader-uuid>" } }
 ```
 After binding, the reader must complete the **ECDH handshake (LoRa cmd 32)** before the bridge accepts its
-energy data — see [../03-reverse-engineering/lora-protocol.md](../03-reverse-engineering/lora-protocol.md#ecdh--cmd-32-active-gate-unused-secret).
+energy data — see [../03-reverse-engineering/lora-protocol.md](../03-reverse-engineering/lora-protocol.md#ecdh--cmd-32-the-actual-lora-key-on-both-v32-and-12x).
 
 ## 3 · Sensor / SensorRequest (cmd 6) — list the current reader
 Send `SensorRequest` — this does **not** scan; it returns the currently **bound** reader and its live state
