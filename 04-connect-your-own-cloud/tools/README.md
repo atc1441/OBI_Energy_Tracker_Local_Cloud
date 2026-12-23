@@ -11,6 +11,7 @@ Self-hosting toolkit. Generates your **own** PKI at runtime — no secrets are s
 | `ble_provision.py` | Your own BLE client: finds `OBI-XXXXXX`, unbinds, **pairs a reader** (menu of found readers; on by default), sets WiFi + pushes your cert config — all in one BLE session |
 | `obi_ota_download.py` | Pull a **stock firmware image** from the vendor cloud (replays the device's OTA client) — get something to flash with `--ota-firmware` |
 | `mitm_proxy.py` | Sits between device and real cloud so the bridge stays "real" in the app while you observe/modify |
+| `Precompiled_Open_Obi_Energy_Tracker_replacement_firmware_1.0.22.bin` | **This project's local firmware**, ready to serve with `--ota-firmware`. An old build on purpose — it boots once, then updates itself from its web interface. Afterwards the bridge is gone from MQTT and BLE and waits on the `OpenOBI-XXXXXX` hotspot: [what to do next](../README.md#after-the-flash) |
 
 Install: `pip install cryptography bleak paho-mqtt`.
 

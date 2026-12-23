@@ -168,6 +168,13 @@ Two things the tool handles for you, both learned the hard way:
   the requests simply time out — harmless. Serving reader images is not yet wired into this tool.
 
 **Getting an image to flash:**
+- **This project's own firmware** — `tools/Precompiled_Open_Obi_Energy_Tracker_replacement_firmware_1.0.22.bin`
+  is exactly that and is what most people want: it turns the bridge into a **fully local** gateway with a web
+  dashboard and Home Assistant support ([`open_obi_energy_meter`](../open_obi_energy_meter/README.md)). It is
+  deliberately an **old version** — it only has to boot once, and you update it to the current release from
+  its own web interface afterwards (see below). The newest build for this board is on the
+  [releases page](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/releases) as
+  `obi_gateway_c3-‹version›.bin`; it can be served here with `--ota-firmware` just as well.
 - **Stock image** (to restore, downgrade, or study): pull it from the vendor cloud with
   [`tools/obi_ota_download.py`](tools/obi_ota_download.py) — it replays the device's OTA client using a
   cloud cert for your bridge (from `POST /device-provisionings`).
@@ -182,6 +189,36 @@ Two things the tool handles for you, both learned the hard way:
 > partition at 100 % (aborting earlier is safe), and ESP-IDF app-rollback can revert an image that fails to
 > confirm — but do this deliberately, ideally after downloading and keeping the current stock image first.
 > Nothing here targets the vendor; use your own device and your own cloud.
+
+> 💡 **A bridge that vanishes after the flash is normal.** The local firmware does not rejoin your broker and
+> does not advertise over BLE. It is either already on your WiFi (then look for its IP in the router, no
+> hotspot appears) or waiting on its own `OpenOBI-XXXXXX` WiFi — see
+> [After the local firmware boots](#after-the-flash) ([#139](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/139)).
+
+### After the local firmware boots: it leaves your broker — that is not a brick <a id="after-the-flash"></a>
+The replacement firmware does **not** speak the vendor's MQTT or BLE protocol, so the moment it boots:
+
+- your `mqtts_server.py` log goes quiet and the bridge never reconnects there,
+- `ble_scan.py` no longer finds an `OBI-XXXXXX` device,
+- the bridge is gone from the heyOBI app.
+
+All three are expected. What happens on the WiFi side has **two normal outcomes**, so check this one first:
+
+- **It is already on your WiFi** — frequently the case on a converted stock bridge, and then **no hotspot
+  comes up at all**. The station credentials live in the NVS partition both firmwares share, so the SSID and
+  password the stock bridge was provisioned with over BLE are still there and the new firmware just uses
+  them. Reflashing does not change the device MAC either, so your router usually still lists it under the
+  same entry — often on the same IP it had as a stock bridge. Open `http://‹ip›/` and the dashboard is there.
+- **Otherwise the setup hotspot comes up**: join the open WiFi **`OpenOBI-XXXXXX`** (the suffix is the last
+  3 bytes of the device MAC, so it also tells you which MAC to look for in the router) and open
+  **<http://192.168.4.1/>**, enter your WiFi and save. The dashboard then lives at the device's own IP.
+
+If you ever need the hotspot back, hold the case button. Once you can reach the dashboard, update to the
+current release straight from the gateway: **Settings → Firmware** pulls the newest GitHub release for this
+board itself, or upload a `.bin` by hand under **/update**.
+
+From here the gateway talks to *your* MQTT broker or Home Assistant directly, and the tools in this folder
+have done their job — they are only needed again if you ever want to put a **stock** image back on.
 
 ## MITM variant (device stays "real" in the app)
 `mitm_proxy.py` sits between the device and the real cloud: the device provisions locally against you,
