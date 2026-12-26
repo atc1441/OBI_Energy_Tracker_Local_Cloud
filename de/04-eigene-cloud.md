@@ -6,6 +6,12 @@ bleiben und dir das Gerät gehört.
 > ➡️ **Kompaktes Schritt‑für‑Schritt‑Manual: [../ANLEITUNG.md](../ANLEITUNG.md)** (1‑to‑Done). Diese Seite
 > ist die ausführliche Referenz.
 
+> 🧙 **Mehr als eine Bridge?** [`tools/provision_wizard.py`](../04-connect-your-own-cloud/tools/provision_wizard.py)
+> führt die folgenden Schritte interaktiv aus und fragt jeden Wert nur einmal: BLE-Name, TEA-Key, PKI,
+> Broker, Provisionierung, OTA-Verlauf bis zum letzten Chunk. Er ruft dabei nur dieselben Skripte auf, fragt
+> vor einem Eingriff in die Firewall und löscht nichts. Beigesteuert von @nboehlke
+> ([#141](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/141)).
+
 ## Schritt 0 — TEA‑Key des Geräts holen <a id="schritt-0--tea-key-des-geräts-holen"></a>
 Alles Weitere braucht den **16‑Byte‑TEA‑Key** (verschlüsselt den BLE‑Steuerkanal; einer pro Gerät). Zwei
 Wege — der Cloud‑Weg ist am einfachsten und braucht keinen Hardware‑Zugang.

@@ -87,6 +87,14 @@ No account needed: send `C5 5C 00 08 00 00 FE 31` (cmd 49) on UART0, or click **
 
 ## The flow
 
+> 🧙 **Doing this more than once?** [`tools/provision_wizard.py`](tools/provision_wizard.py) asks for each
+> value once and then runs exactly the steps below in order: it picks the bridge from a BLE scan, fetches
+> the TEA key (and answers the BLE-name prompt for you), generates the PKI with your LAN IP, starts the
+> broker, provisions over BLE and follows the OTA in the broker log until the last chunk went out. It only
+> ever calls the same scripts, asks before it touches your firewall, and deletes nothing. Contributed by
+> @nboehlke ([#141](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/141)); the hidden
+> password prompt needs a pty, so on Windows that one step runs in the foreground and you paste the key back.
+
 ```mermaid
 flowchart TD
     K["Get TEA key<br/>(cloud path or UART cmd 49)"] --> G["gen_certs.py --host LAN-IP"]

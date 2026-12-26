@@ -581,7 +581,7 @@ die jeweilige SF7-Basis (nur die beabsichtigten Bytes ändern sich):
    Spreading-Factor als einfachem Ein-Byte-Immediate: `0xB6D8` (`movs r0,#7`→`#9`) für TX, `0xB700`
    (`movs r2,#7`→`#9`) für RX. Gegen jedes andere Stack-/Register-Argument an diesen beiden Aufrufstellen
    gegengeprüft mit der bereits reversten Radio-Tabelle in
-   [`../03-reverse-engineering/lora-protocol.md`](../03-reverse-engineering/lora-protocol.md) (Bandbreite
+   [`de/03-lora-protokoll.md`](../../de/03-lora-protokoll.md) (Bandbreite
    Index 2, Coderate 1, Preamble 12, TX-Leistung 22 dBm liegen alle genau dort, wo erwartet).
 2. **ECDH-Antwort-Timeout verbreitert** (`0x66DA`, 300 ms → 500 ms). Die eigentliche Blockade beim ersten
    Versuch: Die ECDH-Antwortwartezeit des Readers in `ecdh_keyexchange_sm` ist fest auf 300 ms codiert, die

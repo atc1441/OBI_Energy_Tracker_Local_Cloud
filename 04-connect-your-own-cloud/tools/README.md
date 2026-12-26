@@ -4,6 +4,7 @@ Self-hosting toolkit. Generates your **own** PKI at runtime — no secrets are s
 
 | Tool | Role |
 |---|---|
+| `provision_wizard.py` | **Walks the whole flow interactively** and calls the scripts below in order — BLE name, TEA key, PKI, broker, provisioning, OTA. Worth it from the second bridge onwards; contributed by [@nboehlke](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/141) |
 | `ble_scan.py` | Scans for BLE devices whose name starts with `OBI-` |
 | `fetch_tea_key.py` | Get the device TEA key from the cloud: **email + password + BLE name → key** (stdlib only) |
 | `gen_certs.py` | One-shot PKI: CA, server cert, claim cert, permanent ("consistent") cert + `ble_config.json` |

@@ -20,6 +20,13 @@ Schritt für Schritt abarbeiten. Alle Keys/Zertifikate hier sind Platzhalter —
 
 ---
 
+> 🧙 **Mehr als eine Bridge?** [`04-connect-your-own-cloud/tools/provision_wizard.py`](04-connect-your-own-cloud/tools/provision_wizard.py)
+> fragt jeden Wert einmal ab und führt dann genau die Schritte unten der Reihe nach aus: Bridge aus einem
+> BLE-Scan auswählen, TEA-Key holen (die Abfrage des BLE-Namens beantwortet er selbst), PKI mit deiner LAN-IP
+> erzeugen, Broker starten, per BLE provisionieren und das OTA im Broker-Log bis zum letzten Chunk verfolgen.
+> Er ruft ausschließlich dieselben Skripte auf, fragt vor jedem Eingriff in die Firewall und löscht nichts.
+> Beigesteuert von @nboehlke ([#141](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/141)).
+
 ## Schritt 0 — BLE Namen ermitteln
 Nach einstecken des uneingerichteten Geräts oder Drücken der Taste an der Bridge kann der Bluetooth Name `OBI-XXXXXX` mit einem Scanner oder dem folgenden Script ermittelt werden:
 ```bash
