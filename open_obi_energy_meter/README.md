@@ -449,6 +449,30 @@ JSON above; each discovery entity just points a `value_template` at one of its f
   `‹base›/gateway/‹gwid›/update`, Install publishes `install` to `‹base›/gateway/‹gwid›/update/install`.
   MQTT is paused while the image downloads, so HA shows the install as running (no %) until the gateway is
   back on the new version.
+- **One topic per value, if you want it** (*Settings → MQTT → Measurement format*): **JSON** (default, one
+  document per reader on `‹base›/‹id›` — what Home Assistant discovery reads), **individual topics**, or
+  **both**. Individual topics put every measurement on its own topic carrying a plain number, so ioBroker,
+  InfluxDB or Grafana get numeric data points without a script splitting the JSON first
+  ([#143](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/143)):
+  ```text
+  ‹base›/‹id›/import 835045   export 44035   power 155   power_calc 174   import_t1   import_t2
+            battery_mV 3200   battery_pct 100   rssi -67   snr 12.5   infrared 1
+            today_wh 2452   today_exp_wh 0   today_cost 0.760   today_earn 0.000
+            tariff_zone flat   tariff_rate_cent 31.00   day_wh/night_wh or ht_wh/st_wh/nt_wh
+  ```
+  Booleans go out as `1`/`0`, and **a value the gateway does not have is left out, never sent as `0`** — a
+  meter without export, a reader that has not reported a battery, or the tariff registers of a reader that
+  does not have them simply have no topic. Each value is **retained**, so a subscriber that connects between
+  two reader reports starts with the last reading instead of nothing; one set goes out per reader report, so
+  the rate follows that reader's upload interval. `‹base›/‹id›/status` (availability) and
+  `‹base›/‹id›/health` (the reader's own verdict) keep their meaning and are not touched. The metadata —
+  type, firmware and hardware version, UUID, note, pairing flags — stays in the JSON document.
+- **Home Assistant discovery can be switched off** (*Settings → MQTT*) for installations that do not use HA.
+  Switching it off **removes** the entities it created (empty retained configs) instead of leaving them
+  behind with no data, and switching it back on re-announces everything. It is also skipped while the format
+  is *individual topics* only, since discovery describes entities that read the JSON topic. Deleting a
+  reader removes all of its entities too — that list had quietly fallen a dozen entities behind the one that
+  creates them, so a few always stayed in HA as ghosts.
 - **Command topics only act on their exact payload, and never on a replay.** The Restart button publishes
   `reboot` to `‹base›/gateway/‹gwid›/reboot` and Install publishes `install` — anything else on those topics
   (an empty payload, `0`, `false`, `null`) is logged and ignored. A command that arrives in the first 5
@@ -1040,6 +1064,30 @@ bleibt die eine JSON oben; jede Discovery-Entity zeigt nur mit einem `value_temp
   Status liegt retained auf `‹base›/gateway/‹gwid›/update`, Installieren publiziert `install` auf
   `‹base›/gateway/‹gwid›/update/install`. Während des Downloads ist MQTT pausiert, HA zeigt das Update daher
   als laufend (ohne %), bis das Gateway mit der neuen Version zurück ist.
+- **Ein Topic pro Wert, wenn gewünscht** (*Einstellungen → MQTT → Format der Messwerte*): **JSON**
+  (Standard, ein Dokument je Reader auf `‹base›/‹id›` — das liest die Home-Assistant-Discovery),
+  **Einzel-Topics** oder **beides**. Einzel-Topics legen jeden Messwert auf ein eigenes Topic mit reiner
+  Zahl, damit ioBroker, InfluxDB oder Grafana numerische Datenpunkte bekommen, ohne dass vorher ein Skript
+  das JSON zerlegt ([#143](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/143)):
+  ```text
+  ‹base›/‹id›/import 835045   export 44035   power 155   power_calc 174   import_t1   import_t2
+            battery_mV 3200   battery_pct 100   rssi -67   snr 12.5   infrared 1
+            today_wh 2452   today_exp_wh 0   today_cost 0.760   today_earn 0.000
+            tariff_zone flat   tariff_rate_cent 31.00   day_wh/night_wh bzw. ht_wh/st_wh/nt_wh
+  ```
+  Booleans gehen als `1`/`0` raus, und **ein Wert, den das Gateway nicht hat, wird weggelassen und nie als
+  `0` gesendet** — ein Zähler ohne Einspeisung, ein Reader ohne gemeldete Batterie oder die Tarifregister
+  eines Readers, der keine hat, haben schlicht kein Topic. Jeder Wert ist **retained**, damit ein Abonnent,
+  der zwischen zwei Reader-Meldungen dazukommt, sofort den letzten Stand hat; pro Reader-Meldung geht ein
+  Satz raus, die Rate folgt also dem Upload-Intervall des Readers. `‹base›/‹id›/status` (Verfügbarkeit) und
+  `‹base›/‹id›/health` (das Urteil über den Reader) behalten ihre Bedeutung und werden nicht angefasst. Die
+  Metadaten — Typ, Firmware- und Hardware-Version, UUID, Notiz, Kopplungs-Flags — bleiben im JSON-Dokument.
+- **Home-Assistant-Discovery lässt sich abschalten** (*Einstellungen → MQTT*), für Installationen ohne HA.
+  Beim Abschalten werden die angelegten Entities **entfernt** (leere retained Configs), statt sie ohne Daten
+  stehen zu lassen; beim Wiedereinschalten wird alles neu angemeldet. Mit dem Format *Einzel-Topics* wird sie
+  ebenfalls übersprungen, denn Discovery beschreibt Entities, die das JSON-Topic lesen. Auch beim Löschen
+  eines Readers verschwinden jetzt wirklich alle seine Entities — die Löschliste war still ein Dutzend
+  Entities hinter der Anmeldeliste zurückgeblieben, ein paar blieben also als Karteileichen in HA.
 - **Kommando-Topics reagieren nur auf ihre exakte Payload — und nie auf eine Wiederholung.** Der
   Restart-Button publiziert `reboot` auf `‹base›/gateway/‹gwid›/reboot`, Installieren publiziert `install`;
   alles andere auf diesen Topics (leere Payload, `0`, `false`, `null`) wird protokolliert und ignoriert. Ein

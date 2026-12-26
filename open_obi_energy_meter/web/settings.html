@@ -73,6 +73,12 @@ button:disabled{opacity:.5;cursor:default}
    <div><label id=lpass>Passwort</label><input id=mpw type=password placeholder=•••• maxlength=127></div>
   </div>
   <label id=ltopic>Basis-Topic</label><input id=mt placeholder=obi/gateway maxlength=47>
+  <label id=lfmt style="margin-top:12px">Format der Messwerte</label>
+  <select id=mfmt><option value=0>JSON</option><option value=1>Einzel-Topics</option><option value=2>JSON + Einzel-Topics</option></select>
+  <div class=cap id=cfmt></div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+   <input type=checkbox id=mhadisc style="width:auto;margin:0"><span id=lhadisc>Home-Assistant-Discovery</span></label>
+  <div class=cap id=chadisc></div>
   <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
    <input type=checkbox id=mtls style="width:auto;margin:0"><span id=ltls>MQTTS (TLS-Verschlüsselung)</span></label>
   <label id=lca>CA-Zertifikat (PEM, optional)</label>
@@ -354,6 +360,20 @@ $('lorasf').options[0].textContent=t('SF7 (Standard)','SF7 (default)');$('lorasf
 $('lorawarn').textContent=t('Nur ändern, wenn ALLE Reader bereits mit der passenden SF-Firmware geflasht sind — sonst verlieren sie sofort nach dem Neustart die Verbindung. Änderung wirkt erst nach einem Neustart des Gateways.','Only change this once ALL readers are already flashed with matching-SF firmware — otherwise they lose the connection the moment this reboots. Takes effect after a gateway reboot.');
 $('lorawarn9').textContent=t('⚠️ SF9 kostet deutlich mehr Sendezeit pro Übertragung (grob das 3,4-Fache) und damit spürbar mehr Akku beim Reader als SF7 — nur für Reader mit schwachem Empfang sinnvoll. Inoffizielle, ungetestete Anpassung der Reader-Firmware: Nutzung auf eigenes Risiko.','⚠️ SF9 costs noticeably more airtime per transmission (roughly 3.4×) and therefore meaningfully more reader battery than SF7 — only worth it for readers with a weak signal. An unofficial, off-label reader firmware patch: use at your own risk.');
 $('blorasave').textContent=t('Speichern','Save');
+$('lfmt').textContent=t('Format der Messwerte','Measurement format');
+$('mfmt').options[1].textContent=t('Einzel-Topics','Individual topics');
+$('mfmt').options[2].textContent=t('JSON + Einzel-Topics','JSON + individual topics');
+$('cfmt').textContent=t('JSON: ein Dokument je Reader auf ‹base›/‹id› — das liest die Home-Assistant-Discovery. '
+  +'Einzel-Topics: jeder Messwert bekommt ein eigenes Topic (‹base›/‹id›/power usw.) mit reiner Zahl, für ioBroker, InfluxDB oder Grafana. '
+  +'Fehlende Werte werden weggelassen, nicht als 0 gesendet.',
+  'JSON: one document per reader on ‹base›/‹id› — this is what Home Assistant discovery reads. '
+  +'Individual topics: every measurement gets its own topic (‹base›/‹id›/power and so on) carrying a plain number, for ioBroker, InfluxDB or Grafana. '
+  +'Values the gateway does not have are left out rather than sent as 0.');
+$('lhadisc').textContent=t('Home-Assistant-Discovery','Home Assistant discovery');
+$('chadisc').textContent=t('Meldet die Entities automatisch an Home Assistant an. Beim Abschalten werden die bereits angelegten Entities wieder entfernt. '
+  +'Mit „Einzel-Topics" ist Discovery wirkungslos (sie zeigt auf das JSON-Topic) und wird daher übersprungen.',
+  'Announces the entities to Home Assistant automatically. Switching it off removes the entities it created. '
+  +'With "individual topics" discovery has nothing to point at (it reads the JSON topic), so it is skipped.');
 let mqMax={host:63,user:63,pass:127,topic:47};   // firmware buffer limits; refreshed from /api/status
 let cfg=false,tzc=false,ghc=false,loraSfc=false,ftpc=false,ghBusy=false,ecoc=false,ecoSel='auto',ecoPairing=false,blec=false,bleSel='';
 function loraSfChanged(){$('lorawarn9').style.display=$('lorasf').value==='9'?'':'none';}
@@ -367,6 +387,7 @@ async function load(){try{
   // take the real buffer sizes from the firmware so the input limits can't drift away from it
   if(q.max){mqMax=q.max;$('mh').maxLength=q.max.host;$('mu').maxLength=q.max.user;$('mpw').maxLength=q.max.pass;$('mt').maxLength=q.max.topic;}
   if(!cfg){cfg=true;$('histstore').value=String((s.hist_fs&&s.hist_fs.mode)||0);$('mh').value=q.host||'';$('mp').value=q.port||1883;$('mu').value=q.user||'';$('mt').value=q.topic||'';
+   $('mfmt').value=String(q.fmt||0);$('mhadisc').checked=q.ha_disc!==false;
    $('mtls').checked=!!q.tls;if(q.ca_set)$('mca').placeholder=t('Zertifikat gespeichert — leer lassen zum Beibehalten','certificate saved — leave blank to keep');
    $('au').value=(s.auth&&s.auth.user)||'';$('night').checked=!!s.night_mode;$('aplim').checked=!!(s.ap&&s.ap.limit);$('numfmt').value=s.num_fmt||0;
    $('gwname').value=s.gw_custom_name||'';
@@ -613,6 +634,7 @@ async function saveMqtt(){
                  ['mpw',mqMax.pass,t('Passwort','password')],['mt',mqMax.topic,t('Basis-Topic','base topic')]])
   if($(f[0]).value.length>f[1]){$('mqmsg').textContent=f[2]+t(' zu lang: maximal ',' too long: max ')+f[1]+t(' Zeichen',' characters');return;}
  const b=new URLSearchParams();b.set('host',$('mh').value);b.set('port',$('mp').value||1883);b.set('user',$('mu').value);b.set('topic',$('mt').value);if($('mpw').value)b.set('pass',$('mpw').value);
+ b.set('fmt',$('mfmt').value);b.set('hadisc',$('mhadisc').checked?'1':'0');
  b.set('tls',$('mtls').checked?'1':'0');if($('mca').value.trim())b.set('ca',$('mca').value.trim());  // blank CA = keep existing / encrypt-only
  $('mqmsg').textContent='…';
  let ok=true,msg='';

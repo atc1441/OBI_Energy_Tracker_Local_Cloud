@@ -136,6 +136,19 @@ static bool g_hideUnbound = false;                           // dashboard: hide 
 // flash. The ring is allocated only while the mode is not 0, so a default gateway pays no heap for it.
 static uint8_t g_histMode = 0;
 
+// How the reader values go out (issue #143). The JSON document is what Home Assistant discovery reads;
+// one topic per value is what systems like ioBroker want, so they get numeric data points without a script
+// splitting the JSON for them. "Both" is for a setup running each kind side by side.
+#define MQTT_FMT_JSON  0
+#define MQTT_FMT_FLAT  1
+#define MQTT_FMT_BOTH  2
+static uint8_t g_mqttFmt = MQTT_FMT_JSON;
+static bool    g_haDisc  = true;        // publish Home Assistant discovery configs
+// Discovery describes entities that read the JSON topic, so it has nothing to point at when only the
+// per-value topics are published -- it would create entities that never receive a state.
+static bool haDiscoveryOn() { return g_haDisc && g_mqttFmt != MQTT_FMT_FLAT; }
+
+
 // ---- why did it reboot? ----------------------------------------------------------------------------
 // esp_reset_reason() tells a crash from a clean restart, but every restart this firmware does itself is a
 // plain SW reset -- so it cannot say whether the gateway was *told* to reboot. That is exactly the question
@@ -615,6 +628,7 @@ static String statusJson() {
   j += ",\"user\":" + jstr(g_mqttUser) + ",\"topic\":" + jstr(g_mqttTopic);
   j += ",\"tls\":" + String(g_mqttTls ? "true" : "false");
   j += ",\"ca_set\":" + String(g_mqttCa.length() ? "true" : "false");
+  j += ",\"fmt\":" + String(g_mqttFmt) + ",\"ha_disc\":" + String(g_haDisc ? "true" : "false");
   j += ",\"enabled\":" + String(g_mqttHost[0] ? "true" : "false");
   j += ",\"connected\":" + String(con ? "true" : "false");
   j += ",\"state\":" + jstr(mqttStateText(g_mqttState));
@@ -767,6 +781,8 @@ static void handleInterval() {
 }
 
 static void publishDiscovery(const Reader &r);   // fwd: publish one reader's HA discovery config (immediate rename push)
+static void clearDiscovery(const String &id);    // fwd: remove one reader's HA entities (empty retained configs)
+static void clearGatewayDiscovery();             // fwd: ...and the gateway's own device
 static void publishGatewayDiscovery();            // fwd: publish the gateway's own HA discovery config (immediate rename push)
 static void publishUpdateState(bool installing);  // fwd: HA update entity state on <gw>/update (ghStartOta)
 
@@ -822,7 +838,7 @@ static void handleGatewayName() {
   name.toCharArray(g_gwName, sizeof g_gwName);
   prefs.begin("obigw", false); prefs.putString("gwname", g_gwName); prefs.end();
   // Push the new name to HA right away instead of waiting for the next reconnect/rediscover.
-  if (mqtt.connected()) publishGatewayDiscovery();
+  if (mqtt.connected() && haDiscoveryOn()) publishGatewayDiscovery();
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1110,6 +1126,7 @@ static void handleMqttCfg() {
     server.send(400, "application/json", "{\"ok\":false,\"err\":" + jstr(err.c_str()) + "}");
     return;
   }
+  bool discWasOn = haDiscoveryOn();        // to notice it being switched off, see below
   if (server.hasArg("host")) strlcpy(g_mqttHost, server.arg("host").c_str(), sizeof g_mqttHost);
   if (server.hasArg("port")) g_mqttPort = server.arg("port").toInt();
   if (server.hasArg("user")) strlcpy(g_mqttUser, server.arg("user").c_str(), sizeof g_mqttUser);
@@ -1117,11 +1134,23 @@ static void handleMqttCfg() {
   if (server.hasArg("topic")) strlcpy(g_mqttTopic, server.arg("topic").c_str(), sizeof g_mqttTopic);
   if (server.hasArg("tls")) g_mqttTls = server.arg("tls") == "1" || server.arg("tls") == "true";
   if (server.hasArg("ca"))  g_mqttCa  = server.arg("ca");   // PEM CA (blank = encrypt-only / insecure)
+  if (server.hasArg("fmt")) { int f = server.arg("fmt").toInt(); if (f >= 0 && f <= MQTT_FMT_BOTH) g_mqttFmt = (uint8_t)f; }
+  if (server.hasArg("hadisc")) g_haDisc = server.arg("hadisc") == "1" || server.arg("hadisc") == "true";
   prefs.begin("obigw", false);
   prefs.putString("h", g_mqttHost); prefs.putUShort("p", g_mqttPort);
   prefs.putString("u", g_mqttUser); prefs.putString("pw", g_mqttPass); prefs.putString("t", g_mqttTopic);
   prefs.putBool("tls", g_mqttTls); prefs.putString("ca", g_mqttCa);
+  prefs.putUChar("mqttfmt", g_mqttFmt); prefs.putBool("hadisc", g_haDisc);
   prefs.end();
+  // Turning discovery off should make the entities go away, not leave them sitting in Home Assistant with
+  // no data: empty retained configs remove them (the same mechanism unbinding a reader uses).
+  if (discWasOn && !haDiscoveryOn() && mqtt.connected()) {
+    for (int i = 0; i < MAX_READERS; i++)
+      if (readers[i].used) clearDiscovery(hex(readers[i].handle, 3));
+    clearGatewayDiscovery();
+    Serial.println("[mqtt] discovery off -- removed the Home Assistant entities");
+  }
+  for (int i = 0; i < MAX_READERS; i++) readers[i].mqttDiscovered = false;   // re-announce if it is back on
   mqtt.disconnect(); applyMqttClient();
   g_mqttReconnect = true;          // try to (re)connect immediately, don't wait out the retry backoff
   server.send(200, "application/json", "{\"ok\":true}");
@@ -3762,32 +3791,31 @@ static void mqttCallback(char *topic, byte *payload, unsigned int len) {
   }
 }
 
+// One value, one topic -- the format systems like ioBroker want, so they get a numeric data point per
+// measurement instead of a JSON document they have to split in a script first (issue #143).
+// A value the gateway does not have is SKIPPED rather than sent as 0: a fake zero in an InfluxDB series or
+// a Grafana graph is worse than a gap. Retained, so a subscriber that connects between two reader reports
+// (which can be 15 minutes apart) starts with the last reading instead of nothing.
+static void pubValue(const String &base, const char *key, const char *val) {
+  if (!val || !*val || !strcmp(val, "null") || !strcmp(val, "n/a")) return;
+  String t = base + "/" + key;
+  if (mqtt.publish(t.c_str(), val, true)) { g_mqttPubCount++; g_mqttLastPubMs = millis(); }
+}
+static void pubValue(const String &base, const char *key, long v) {
+  char b[16]; snprintf(b, sizeof b, "%ld", v);
+  pubValue(base, key, b);
+}
+
 // ---- Home Assistant MQTT discovery ----------------------------------------
 // One retained config per measurement on homeassistant/<component>/<node>/<obj>/config
 // so HA auto-creates the entities and groups them under a device. The state stays the
 // single JSON on <base>/<id>; each config just points its value_template at a JSON field.
 // (The homeassistant/ discovery prefix is fixed here and is independent of the base topic.)
-static void publishDiscovery(const Reader &r) {
-  String id  = hex(r.handle, 3);                       // "e1c6c5"
-  String uid = "obi_" + id;                            // device id / unique_id base
-  String stt = String(g_mqttTopic) + "/" + id;         // state topic (the JSON)
-  String cmd = stt + "/set_interval";                  // command topic (number -> interval)
-  // Availability: BOTH the gateway's LWT and this reader's own status topic have to read "online"
-  // (avty_mode "all"). The gateway topic covers "the gateway itself died" (the broker publishes it for us),
-  // the reader topic covers "this one reader went quiet" — see readerOnline(). HA expands the `t`
-  // abbreviation inside the availability list just like the top-level ones.
-  String avty = ",\"avty\":[{\"t\":\"" + avtTopic() + "\"},{\"t\":\"" + rdrAvtTopic(id) + "\"}],\"avty_mode\":\"all\"";
-  // device name: the user-set friendly name when present (Tasmota-style), else the technical default.
-  // Safe to change later: entity ids/history hang off uniq_id + state topic, both stay untouched.
-  String dev = "\"dev\":{\"ids\":[\"" + uid + "\"],\"name\":" +
-               (r.name[0] ? jstr(r.name) : "\"OBI " + String(typeName(r.devType)) + " " + id + "\"") +
-               ",\"mf\":\"OBI\",\"mdl\":\"" + String(typeName(r.devType)) +
-               "\",\"sw\":\"" + String(r.softver) + "\",\"hw\":\"" + String(r.hardver) + "\"}";
-
-  // --- sensors (dc/unit/sc == nullptr -> that field is omitted from the config) ---
-  // import/export/power may be null in the JSON -> guarded so we never push a bogus 0.
-  struct SDef { const char *key, *name, *dc, *unit, *sc, *tpl; bool diag; };
-  static const SDef defs[] = {
+// The reader's Home Assistant sensors. At file scope so clearDiscovery() can walk the same list:
+// it used to carry its own copy of the keys, which had silently fallen ~12 entities behind, so
+// removing a reader left ghosts in Home Assistant.
+struct SDef { const char *key, *name, *dc, *unit, *sc, *tpl; bool diag; };
+static const SDef kReaderSensors[] = {
     {"import",   "Import",    "energy",          "Wh",  "total_increasing",
        "{% if value_json['import'] is not none %}{{ value_json['import'] }}{% endif %}", false},
     {"export",   "Export",    "energy",          "Wh",  "total_increasing",
@@ -3857,8 +3885,49 @@ static void publishDiscovery(const Reader &r) {
        "{{ value_json['st_wh'] }}", false},
     {"nt_wh",    "Consumption today (NT)",    "energy", "Wh", "total_increasing",
        "{{ value_json['nt_wh'] }}", false},
-  };
-  for (const SDef &d : defs) {
+};
+struct BDef { const char *key, *name, *field; };
+static const BDef kReaderBinaries[] = {
+  {"infrared",   "Optical sensor",  "infrared"},
+  {"paired",     "Paired",          "paired"},
+  {"legacy",     "Legacy protocol", "legacy"},
+  {"bootloader", "Bootloader mode", "bootloader"},
+};
+// Everything else publishDiscovery() creates for a reader, by component and object id.
+static const char *kReaderExtra[][2] = {
+  {"sensor", "note"}, {"sensor", "health"},
+  {"number", "interval"}, {"select", "interval_preset"},
+};
+// ...and the gateway's own device, created by publishGatewayDiscovery().
+static const char *kGatewayEntities[][2] = {
+  {"sensor", "fw"}, {"sensor", "rproblem"}, {"sensor", "temp"}, {"sensor", "wifi"},
+  {"sensor", "ip"}, {"sensor", "heap"}, {"sensor", "readers"}, {"sensor", "readers_bound"},
+  {"sensor", "uptime"}, {"sensor", "auth_fail"}, {"sensor", "orig_name"},
+  {"button", "restart"}, {"event", "auth"}, {"update", "firmware"},
+};
+
+static void publishDiscovery(const Reader &r) {
+  String id  = hex(r.handle, 3);                       // "e1c6c5"
+  String uid = "obi_" + id;                            // device id / unique_id base
+  String stt = String(g_mqttTopic) + "/" + id;         // state topic (the JSON)
+  String cmd = stt + "/set_interval";                  // command topic (number -> interval)
+  // Availability: BOTH the gateway's LWT and this reader's own status topic have to read "online"
+  // (avty_mode "all"). The gateway topic covers "the gateway itself died" (the broker publishes it for us),
+  // the reader topic covers "this one reader went quiet" — see readerOnline(). HA expands the `t`
+  // abbreviation inside the availability list just like the top-level ones.
+  String avty = ",\"avty\":[{\"t\":\"" + avtTopic() + "\"},{\"t\":\"" + rdrAvtTopic(id) + "\"}],\"avty_mode\":\"all\"";
+  // device name: the user-set friendly name when present (Tasmota-style), else the technical default.
+  // Safe to change later: entity ids/history hang off uniq_id + state topic, both stay untouched.
+  String dev = "\"dev\":{\"ids\":[\"" + uid + "\"],\"name\":" +
+               (r.name[0] ? jstr(r.name) : "\"OBI " + String(typeName(r.devType)) + " " + id + "\"") +
+               ",\"mf\":\"OBI\",\"mdl\":\"" + String(typeName(r.devType)) +
+               "\",\"sw\":\"" + String(r.softver) + "\",\"hw\":\"" + String(r.hardver) + "\"}";
+
+  // --- sensors (dc/unit/sc == nullptr -> that field is omitted from the config) ---
+  // import/export/power may be null in the JSON -> guarded so we never push a bogus 0.
+  static const SDef *defs = kReaderSensors;
+  for (size_t di = 0; di < sizeof kReaderSensors / sizeof kReaderSensors[0]; di++) {
+    const SDef &d = defs[di];
     String topic = "homeassistant/sensor/" + uid + "/" + d.key + "/config";
     // day_wh/night_wh only mean anything under the day/night 2-zone tariff (tariffMode==1); ht_wh/st_wh/
     // nt_wh only under the §14a 3-zone tariff (tariffMode==2) -- publishing either pair outside its own
@@ -3903,14 +3972,9 @@ static void publishDiscovery(const Reader &r) {
     mqtt.publish(t.c_str(), p.c_str(), true); }                      // own flag would hide the bad news
 
   // --- binary sensors (all diagnostic) ---
-  struct BDef { const char *key, *name, *field; };
-  static const BDef bdefs[] = {
-    {"infrared",   "Optical sensor",  "infrared"},
-    {"paired",     "Paired",          "paired"},
-    {"legacy",     "Legacy protocol", "legacy"},
-    {"bootloader", "Bootloader mode", "bootloader"},
-  };
-  for (const BDef &b : bdefs) {
+  static const BDef *bdefs = kReaderBinaries;
+  for (size_t bi = 0; bi < sizeof kReaderBinaries / sizeof kReaderBinaries[0]; bi++) {
+    const BDef &b = bdefs[bi];
     String topic = "homeassistant/binary_sensor/" + uid + "/" + b.key + "/config";
     String p = "{\"name\":\"" + String(b.name) + "\",\"uniq_id\":\"" + uid + "_" + b.key + "\""
                ",\"stat_t\":\"" + stt + "\",\"val_tpl\":\"{{ 'ON' if value_json['" + b.field + "'] else 'OFF' }}\""
@@ -4052,14 +4116,20 @@ static void publishGatewayDiscovery() {
 // Mirrors the topics created by publishDiscovery() — keep the two lists in sync.
 static void clearDiscovery(const String &id) {
   String uid = "obi_" + id;
-  static const char *sensors[]  = {"import","export","import_t1","import_t2","power","power_calc","battery","rssi","snr","lastseen","id","uuid","type","firmware","hardware"};
-  static const char *binaries[] = {"infrared","paired","legacy","bootloader"};
-  for (const char *k : sensors)  { String t = "homeassistant/sensor/"        + uid + "/" + k + "/config"; mqtt.publish(t.c_str(), "", true); }
-  for (const char *k : binaries) { String t = "homeassistant/binary_sensor/" + uid + "/" + k + "/config"; mqtt.publish(t.c_str(), "", true); }
-  String t = "homeassistant/number/" + uid + "/interval/config"; mqtt.publish(t.c_str(), "", true);
-  String ts = "homeassistant/select/" + uid + "/interval_preset/config"; mqtt.publish(ts.c_str(), "", true);
-  mqtt.publish(rdrAvtTopic(id).c_str(), "", true);   // clear the retained online/offline flag as well
+  for (const SDef &d : kReaderSensors)  { String t = "homeassistant/sensor/"        + uid + "/" + d.key + "/config"; mqtt.publish(t.c_str(), "", true); }
+  for (const BDef &b : kReaderBinaries) { String t = "homeassistant/binary_sensor/" + uid + "/" + b.key + "/config"; mqtt.publish(t.c_str(), "", true); }
+  for (const auto &e : kReaderExtra)    { String t = "homeassistant/" + String(e[0]) + "/" + uid + "/" + e[1] + "/config"; mqtt.publish(t.c_str(), "", true); }
+  mqtt.publish(rdrAvtTopic(id).c_str(), "", true);      // clear the retained online/offline flag as well
   mqtt.publish(rdrHealthTopic(id).c_str(), "", true);   // ...and the retained health verdict
+}
+
+// The same for the gateway's own device, for when Home Assistant discovery is switched off entirely (#143).
+static void clearGatewayDiscovery() {
+  String uid = "obi_gw_" + String(gwId());
+  for (const auto &e : kGatewayEntities) {
+    String t = "homeassistant/" + String(e[0]) + "/" + uid + "/" + e[1] + "/config";
+    mqtt.publish(t.c_str(), "", true);
+  }
 }
 
 // Web button: drop a (phantom) reader from the list. Not a permanent block — the next valid
@@ -4077,6 +4147,10 @@ static void handleDelete() {
 // Web button: force a fresh discovery + availability publish for every known reader.
 static void handleRediscover() {
   if (!mqtt.connected()) { server.send(200, "application/json", "{\"ok\":false}"); return; }
+  if (!haDiscoveryOn()) {   // nothing to send -- and silently doing nothing would look like a failure
+    server.send(200, "application/json", "{\"ok\":false,\"err\":\"discovery is switched off\"}");
+    return;
+  }
   mqtt.publish(avtTopic().c_str(), "online", true);
   publishGatewayDiscovery();
   int n = 0;
@@ -4107,7 +4181,7 @@ static void mqttService() {
       mqtt.subscribe(installTopic().c_str());                   // <base>/gateway/<gwid>/update/install
       g_mqttCmdArmMs = millis() + MQTT_CMD_ARM_MS;              // ignore commands replayed on connect (#142)
       mqtt.publish(avt.c_str(), "online", true);
-      publishGatewayDiscovery();
+      if (haDiscoveryOn()) publishGatewayDiscovery();
       g_updPubDirty = true;                                     // (re)assert the update state, see below
       for (int i = 0; i < MAX_READERS; i++) { readers[i].mqttDiscovered = false;   // re-announce after (re)connect
                                               readers[i].mqttAvail = -1;           // ...and re-assert online/offline
@@ -4202,7 +4276,7 @@ static void mqttService() {
         } }
       bool fresh = (r.lastEnergyMs != r.mqttPubEnergyMs);   // a new energy frame arrived since the last publish
       if (!r.mqttDiscovered && !fresh) continue;            // never announced and nothing new -> nothing to do
-      if (!r.mqttDiscovered) { publishDiscovery(r); r.mqttDiscovered = true; r.mqttAvail = -1; }
+      if (!r.mqttDiscovered && haDiscoveryOn()) { publishDiscovery(r); r.mqttDiscovered = true; r.mqttAvail = -1; }
       // Availability BEFORE the state publish: a reader coming back does both in this same pass, and HA only
       // shows a state it received while the entity was available. Costs nothing while unchanged (no String
       // is built), so this can run on every service pass — that's also what makes going offline timely.
@@ -4282,8 +4356,43 @@ static void mqttService() {
         obi_status_name(readerProblems(r)),
         (unsigned long)hDaily[i].dayWh, (unsigned long)hDaily[i].nightWh,
         (unsigned long)hDaily[i].htWh, (unsigned long)hDaily[i].stWh, (unsigned long)hDaily[i].ntWh);
-      if (n > 0 && n < (int)sizeof p && mqtt.publish(topic.c_str(), p)) {
+      if (g_mqttFmt != MQTT_FMT_FLAT && n > 0 && n < (int)sizeof p && mqtt.publish(topic.c_str(), p)) {
         g_mqttPubCount++; g_mqttLastPubMs = now;
+      }
+      if (g_mqttFmt != MQTT_FMT_JSON) {
+        // The buffers above already hold "null" for everything the reader has not delivered, so pubValue()
+        // drops exactly those. Measurements only -- the metadata (type, versions, UUID, note, pairing
+        // flags) stays in the JSON document and the web UI, where it is actually looked at.
+        pubValue(topic, "import",      impBuf);
+        pubValue(topic, "export",      expBuf);
+        pubValue(topic, "power",       pwBuf);
+        pubValue(topic, "power_calc",  pwcBuf);
+        pubValue(topic, "import_t1",   t1Buf);
+        pubValue(topic, "import_t2",   t2Buf);
+        if (r.battery_mV) pubValue(topic, "battery_mV", (long)r.battery_mV);   // 0 = never reported one
+        pubValue(topic, "battery_pct", battPctBuf);
+        pubValue(topic, "rssi",        (long)r.lastRssi);
+        { char b[10]; snprintf(b, sizeof b, "%.1f", (double)r.lastSnr); pubValue(topic, "snr", b); }
+        pubValue(topic, "infrared",    (r.flags & 1) ? "1" : "0");             // booleans as 1/0
+        pubValue(topic, "today_wh",      todayWhBuf);
+        pubValue(topic, "today_exp_wh",  todayExpBuf);
+        pubValue(topic, "today_cost",    todayCostBuf);
+        pubValue(topic, "today_earn",    todayEarnBuf);
+        pubValue(topic, "tariff_rate_cent", rateBuf);
+        if (tv) pubValue(topic, "tariff_zone", tariffZoneName(r, tnow));
+        // The zone counters only mean something under their own tariff mode -- publishing the other set
+        // would be a permanently-0 series, the same reason discovery leaves those entities out.
+        if (r.tariffMode == 1) {
+          pubValue(topic, "day_wh",   (long)hDaily[i].dayWh);
+          pubValue(topic, "night_wh", (long)hDaily[i].nightWh);
+        } else if (r.tariffMode == 2) {
+          pubValue(topic, "ht_wh", (long)hDaily[i].htWh);
+          pubValue(topic, "st_wh", (long)hDaily[i].stWh);
+          pubValue(topic, "nt_wh", (long)hDaily[i].ntWh);
+        }
+        // No "status" here on purpose: <base>/<id>/status is the retained availability flag, and the
+        // reader's own verdict already has its own retained topic, <base>/<id>/health. Writing it here
+        // would overwrite online/offline and break availability in Home Assistant.
       }
     }
   }
@@ -4407,6 +4516,9 @@ static void webTask(void *) {
   prefs.getString("pw", "").toCharArray(g_mqttPass, sizeof g_mqttPass);
   { String t = prefs.getString("t", "obi/gateway"); t.toCharArray(g_mqttTopic, sizeof g_mqttTopic); }
   g_mqttTls = prefs.getBool("tls", false);       // MQTTS on/off
+  g_mqttFmt = prefs.getUChar("mqttfmt", MQTT_FMT_JSON);          // JSON / per-value topics / both (#143)
+  if (g_mqttFmt > MQTT_FMT_BOTH) g_mqttFmt = MQTT_FMT_JSON;
+  g_haDisc  = prefs.getBool("hadisc", true);                     // announce entities to Home Assistant
   g_mqttCa  = prefs.getString("ca", "");         // optional broker CA cert (PEM)
   prefs.getString("au", "").toCharArray(g_authUser, sizeof g_authUser);   // web Basic Auth user (blank = open)
   prefs.getString("ap", "").toCharArray(g_authPass, sizeof g_authPass);
