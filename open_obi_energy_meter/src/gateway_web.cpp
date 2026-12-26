@@ -136,6 +136,43 @@ static bool g_hideUnbound = false;                           // dashboard: hide 
 // flash. The ring is allocated only while the mode is not 0, so a default gateway pays no heap for it.
 static uint8_t g_histMode = 0;
 
+// ---- why did it reboot? ----------------------------------------------------------------------------
+// esp_reset_reason() tells a crash from a clean restart, but every restart this firmware does itself is a
+// plain SW reset -- so it cannot say whether the gateway was *told* to reboot. That is exactly the question
+// a reboot loop raises (issue #142), so the reason is parked in RTC memory, which survives a SW reset but
+// not a power cycle. The magic guards against reading the uninitialised garbage after a cold boot.
+#define REBOOT_NOTE_MAGIC 0xB001CA5Eu
+RTC_NOINIT_ATTR static uint32_t g_rebootNoteMagic;
+RTC_NOINIT_ATTR static char     g_rebootNote[40];
+static String g_lastReboot;              // the note from the boot before this one, read once at startup
+
+static void noteReboot(const char *why) {
+  g_rebootNoteMagic = REBOOT_NOTE_MAGIC;
+  snprintf(g_rebootNote, sizeof g_rebootNote, "%s", why);
+}
+
+// Read (and consume) the note, so an unexplained reset after this one does not inherit a stale reason.
+static void readRebootNote() {
+  if (g_rebootNoteMagic == REBOOT_NOTE_MAGIC) {
+    g_rebootNote[sizeof g_rebootNote - 1] = 0;
+    g_lastReboot = g_rebootNote;
+    g_rebootNoteMagic = 0;
+  }
+  esp_reset_reason_t r = esp_reset_reason();
+  if (g_lastReboot.length()) return;      // a note of our own is more specific than the generic reason
+  switch (r) {
+    case ESP_RST_POWERON:  g_lastReboot = "power-on"; break;
+    case ESP_RST_PANIC:    g_lastReboot = "crash (panic)"; break;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      g_lastReboot = "watchdog"; break;
+    case ESP_RST_BROWNOUT: g_lastReboot = "brownout (power supply)"; break;
+    case ESP_RST_EXT:      g_lastReboot = "external reset"; break;
+    case ESP_RST_SW:       g_lastReboot = "software restart"; break;
+    default:               g_lastReboot = "unknown"; break;
+  }
+}
+
 // How often a history write has failed since boot, and what the last one was. Published in /api/status
 // (hist_fs.write_fails / write_err) so a hole in the history can be recognised as a failed write instead
 // of looking like a reader that went quiet -- see issue #131, where 6.6 h went missing with nothing said.
@@ -505,6 +542,7 @@ static String statusJson() {
   // allocatable right now. A reader-firmware OTA needs ONE contiguous malloc for the whole image
   // (see gw_ota_begin) -- max_alloc_heap is what decides whether that succeeds, not free_heap.
   j += ",\"free_heap\":" + String(ESP.getFreeHeap());
+  j += ",\"last_reboot\":" + jstr(g_lastReboot.c_str());   // why the gateway came up (issue #142)
   j += ",\"max_alloc_heap\":" + String(ESP.getMaxAllocHeap());
   { bool tv = timeValid(); String tb = "-";
     if (tv) { time_t tnow = time(nullptr); struct tm lt; localtime_r(&tnow, &lt); char b[24];
@@ -1181,6 +1219,7 @@ static void handleStaticIp() {
   prefs.end();
   server.send(200, "application/json", "{\"ok\":true}");
   Serial.println("[web] static IP settings saved -- rebooting to apply");
+  noteReboot("static IP settings saved");
   delay(200);
   ESP.restart();
 }
@@ -1323,6 +1362,7 @@ static void handleOtaDone() {
   else server.send(200, "application/json", s_otaNoHeap ? "{\"ok\":false,\"error\":\"heap\"}" : "{\"ok\":false}");
 }
 static void mqttCallback(char *topic, byte *payload, unsigned int len);   // fwd: <base>/<id>/set_interval
+
 static void handleRediscover();                                          // fwd: re-send HA discovery on demand
 static void handleDelete();                                              // fwd: drop a phantom reader from the list
 static void handleOtaCancel() { gw_ota_cancel(); server.send(200, "application/json", "{\"ok\":true}"); }
@@ -1359,7 +1399,7 @@ static void handleSelfOtaDone() {
   bool ok = s_selfOtaOk && !Update.hasError();
   server.sendHeader("Connection", "close");
   server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
-  if (ok) { delay(300); ESP.restart(); }
+  if (ok) { noteReboot("firmware uploaded in the dashboard"); delay(300); ESP.restart(); }
 }
 // firmware self-update uploader page (dark theme, upload progress). Served via send_P() straight from flash —
 // server.send(..., const char*) would copy this whole literal into one contiguous heap String first, which
@@ -1654,7 +1694,7 @@ static void ghOtaTask(void *) {
     http.end();
   } else g_ghLastError = "no matching release asset found on GitHub for this board (" + String(FW_BUILD_TARGET) + ")";
   g_ghState = ok ? 2 : 3;
-  if (ok) { delay(900); ESP.restart(); }
+  if (ok) { noteReboot("firmware update from GitHub"); delay(900); ESP.restart(); }
   else otaHist_abortFlash();   // failed/rejected -- stay on current firmware, recover history right away
   vTaskDelete(nullptr);
 }
@@ -1916,6 +1956,7 @@ static void handleEfuse() { server.send(200, "application/json", flash_dbg_efuse
 static void handleReboot() {   // answer first, then restart
   server.send(200, "application/json", "{\"ok\":true}");
   Serial.println("[web] reboot requested from dashboard");
+  noteReboot("restart pressed in the dashboard");
   delay(200);
   ESP.restart();
 }
@@ -1926,6 +1967,7 @@ static void handleFactoryReset() {
   Serial.println("[web] factory reset requested from dashboard");
   delay(200);
   web_factory_reset();
+  noteReboot("factory reset");
   delay(200);
   ESP.restart();
 }
@@ -3594,6 +3636,9 @@ static void runPortal() {
 //   <base>/gateway/<gwid>/update/install -> command topic (payload "install") -> GitHub OTA
 //   <base>/<id>                    -> reader state JSON
 //   <base>/<id>/status             -> PER-READER availability (online/offline, retained)
+// Commands are accepted only once this is in the past -- see mqttCallback() for why.
+#define MQTT_CMD_ARM_MS 5000u
+static uint32_t g_mqttCmdArmMs = 0;
 static String gwStateTopic() { return String(g_mqttTopic) + "/gateway/" + gwId(); }
 static String avtTopic()     { return gwStateTopic() + "/status"; }
 static String rebootTopic()  { return gwStateTopic() + "/reboot"; }
@@ -3664,13 +3709,40 @@ static void publishAuthEvent(const String &user) {
 
 static void mqttCallback(char *topic, byte *payload, unsigned int len) {
   String t(topic);
-  if (t == rebootTopic()) { Serial.println("[mqtt] rx reboot command"); delay(150); ESP.restart(); }
+  // A command that arrives in the first seconds after we subscribed was almost certainly not sent by
+  // anyone: brokers replay what they have stored for a topic when a client connects (ioBroker's "publish
+  // own states on connect" does exactly that), and a retained command is delivered on subscribe. Acting on
+  // those is how a single old "reboot" turned into a reboot loop (issue #142). A real button press lands
+  // whenever the user presses it, so dropping this window costs nothing.
+  bool replayed = (int32_t)(millis() - g_mqttCmdArmMs) < 0;
+  if (t == rebootTopic()) {
+    // Exactly the payload Home Assistant's restart button sends ("pl_prs":"reboot"), so that keeps working
+    // -- but an empty payload, "null", "false" or "0" no longer reboots the gateway.
+    if (len != 6 || memcmp(payload, "reboot", 6)) {
+      Serial.printf("[mqtt] reboot command ignored: payload is not \"reboot\" (%u bytes)\n", len);
+    } else if (replayed) {
+      Serial.println("[mqtt] reboot command ignored: replayed by the broker right after connecting");
+      mqtt.publish(rebootTopic().c_str(), (const uint8_t *)"", 0, true);   // clear it if it was retained
+    } else {
+      Serial.println("[mqtt] rx reboot command");
+      noteReboot("reboot command over MQTT");
+      delay(150);
+      ESP.restart();
+    }
+    return;
+  }
   // HA update entity "Install". Only flagged here: ghOtaTask() disconnects this very PubSubClient, so it is
   // started from mqttService() once mqtt.loop() has returned (see there), never from inside the callback.
   if (t == installTopic()) {
-    if (len == 7 && !memcmp(payload, "install", 7)) g_ghInstallReq = true;
+    if (len == 7 && !memcmp(payload, "install", 7)) {
+      if (replayed) {
+        Serial.println("[mqtt] install command ignored: replayed by the broker right after connecting");
+        mqtt.publish(installTopic().c_str(), (const uint8_t *)"", 0, true);
+      } else g_ghInstallReq = true;
+    }
     return;
   }
+  if (replayed) { Serial.printf("[mqtt] rx ignored (replayed on connect) topic=%s\n", topic); return; }
   String base = String(g_mqttTopic) + "/";
   if (!t.startsWith(base)) return;
   String rest = t.substring(base.length());              // "<id>/set_interval"
@@ -4033,6 +4105,7 @@ static void mqttService() {
       mqtt.subscribe(sub.c_str());
       mqtt.subscribe(rebootTopic().c_str());                    // <base>/gateway/<gwid>/reboot
       mqtt.subscribe(installTopic().c_str());                   // <base>/gateway/<gwid>/update/install
+      g_mqttCmdArmMs = millis() + MQTT_CMD_ARM_MS;              // ignore commands replayed on connect (#142)
       mqtt.publish(avt.c_str(), "online", true);
       publishGatewayDiscovery();
       g_updPubDirty = true;                                     // (re)assert the update state, see below
@@ -4326,6 +4399,7 @@ static void epdTask(void *) {
 
 // ---------------------------------------------------------------- task
 static void webTask(void *) {
+  readRebootNote();                  // consume the "why did we restart" note before anything can overwrite it
   prefs.begin("obigw", true);
   prefs.getString("h", "").toCharArray(g_mqttHost, sizeof g_mqttHost);
   g_mqttPort = prefs.getUShort("p", 1883);

@@ -344,7 +344,7 @@ async function tick(){try{
  $('#gw').textContent=st.gwid_ascii+' · '+(st.mac||st.gwid);
  const hf=st.hist_fs;
  const fsTxt=hf&&hf.ok?' · '+L.histfs+' '+fmtKB(hf.total-hf.used)+'/'+fmtKB(hf.total)+' · '+L.dailyfs+' '+fmtKB(hf.daily_total-hf.daily_used)+'/'+fmtKB(hf.daily_total):'';
- $('#ft').textContent=L.uptime+' '+fmt(st.uptime_s)+' · '+L.heapfree+' '+fmtKB(st.max_alloc_heap)+(st.fw?' · fw '+st.fw.version+' ('+st.fw.target+')':'')+fsTxt;
+ $('#ft').textContent=L.uptime+' '+fmt(st.uptime_s)+(st.last_reboot?' ('+st.last_reboot+')':'')+' · '+L.heapfree+' '+fmtKB(st.max_alloc_heap)+(st.fw?' · fw '+st.fw.version+' ('+st.fw.target+')':'')+fsTxt;
  const q=st.mqtt;
  const mqp=!q.enabled?`<span class="dot idle"></span>${L.disabled}`
   :q.connected?`<span class="dot on"></span>${q.host} · ${q.pub_count} ${L.msgs} · ${q.last_pub_s<0?L.never:L.lastpub+' '+q.last_pub_s+'s '+L.ago}`

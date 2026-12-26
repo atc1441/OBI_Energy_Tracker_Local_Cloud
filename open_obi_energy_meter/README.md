@@ -449,6 +449,19 @@ JSON above; each discovery entity just points a `value_template` at one of its f
   `‹base›/gateway/‹gwid›/update`, Install publishes `install` to `‹base›/gateway/‹gwid›/update/install`.
   MQTT is paused while the image downloads, so HA shows the install as running (no %) until the gateway is
   back on the new version.
+- **Command topics only act on their exact payload, and never on a replay.** The Restart button publishes
+  `reboot` to `‹base›/gateway/‹gwid›/reboot` and Install publishes `install` — anything else on those topics
+  (an empty payload, `0`, `false`, `null`) is logged and ignored. A command that arrives in the first 5
+  seconds after the gateway subscribed is ignored as well and cleared from the topic if it was retained:
+  brokers replay stored values when a client connects (ioBroker's *"publish own states on connect"*), and a
+  replayed `reboot` used to put the gateway in a reboot loop
+  ([#142](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/142)). Pressing the button in
+  Home Assistant is unaffected — it sends exactly that payload, just not in that window.
+- **Why the gateway last came up** is in `/api/status` as `last_reboot` and in the dashboard footer next to
+  the uptime: a restart this firmware does itself names its reason (*"reboot command over MQTT"*, *"restart
+  pressed in the dashboard"*, *"firmware update from GitHub"*, …), and otherwise the chip's reset reason is
+  reported (*"crash (panic)"*, *"watchdog"*, *"brownout (power supply)"*, *"power-on"*) — so an unexpected
+  reboot can be told apart from a commanded one.
 - Discovery is (re)sent automatically after every MQTT (re)connect and when a new reader first reports. The
   MQTT panel also has a **"Send discovery"** button next to *Save* to push all configs on demand.
 - Import/export are reported as raw **Wh** (`total_increasing`), matching the meter's native unit — divide by
@@ -1027,6 +1040,19 @@ bleibt die eine JSON oben; jede Discovery-Entity zeigt nur mit einem `value_temp
   Status liegt retained auf `‹base›/gateway/‹gwid›/update`, Installieren publiziert `install` auf
   `‹base›/gateway/‹gwid›/update/install`. Während des Downloads ist MQTT pausiert, HA zeigt das Update daher
   als laufend (ohne %), bis das Gateway mit der neuen Version zurück ist.
+- **Kommando-Topics reagieren nur auf ihre exakte Payload — und nie auf eine Wiederholung.** Der
+  Restart-Button publiziert `reboot` auf `‹base›/gateway/‹gwid›/reboot`, Installieren publiziert `install`;
+  alles andere auf diesen Topics (leere Payload, `0`, `false`, `null`) wird protokolliert und ignoriert. Ein
+  Kommando in den ersten 5 Sekunden nach dem Subscribe wird ebenfalls ignoriert und, falls es retained war,
+  vom Topic gelöscht: Broker spielen beim Verbinden gespeicherte Werte erneut aus (ioBroker: *„Eigene States
+  beim Verbinden publizieren"*), und ein so wiederholtes `reboot` hat das Gateway in eine Neustart-Schleife
+  geschickt ([#142](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/142)). Der Knopf in Home
+  Assistant funktioniert unverändert — er sendet genau diese Payload, nur eben nicht in diesem Zeitfenster.
+- **Warum das Gateway zuletzt gestartet ist**, steht in `/api/status` als `last_reboot` und in der Fußzeile
+  des Dashboards neben der Laufzeit: Neustarts, die diese Firmware selbst auslöst, nennen ihren Grund
+  (*„reboot command over MQTT"*, *„restart pressed in the dashboard"*, *„firmware update from GitHub"*, …),
+  sonst wird der Reset-Grund des Chips gemeldet (*„crash (panic)"*, *„watchdog"*, *„brownout (power
+  supply)"*, *„power-on"*) — ein unerwarteter Neustart ist damit von einem befohlenen zu unterscheiden.
 - Discovery wird nach jedem MQTT-(Neu-)Connect und beim ersten Melden eines neuen Readers automatisch (neu)
   gesendet. Im MQTT-Panel gibt es neben *Speichern* zusätzlich einen **„Discovery senden"**-Button, um alle
   Configs auf Knopfdruck zu pushen.
