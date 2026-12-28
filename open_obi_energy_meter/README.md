@@ -175,7 +175,13 @@ pio device monitor -b 115200
 last 3 bytes of the device MAC so two gateways never clash) at `192.168.4.1`. Join it,
 enter your WiFi (and optionally MQTT), save. The dashboard is then at the IP printed on the serial log
 (`http://<device-ip>/`). LoRa runs immediately — turn the vendor bridge **off** and the readers will
-re-pair to this gateway on their own within a minute.
+re-pair to this gateway on their own within a minute. Once WiFi is up, the gateway also advertises an mDNS
+hostname derived from its gateway display name (`http://<name>.local/`; default `obi-gateway-<last-3-MAC-bytes>.local`).
+Public mDNS hostnames publish routable addresses (ULA/global IPv6, plus IPv4 while present); the
+`fe80::` link-local address is added only as a fallback when no global/ULA IPv6 address exists, so IPv6-only
+clients resolve the usable ULA when there is one. The EcoTracker emulation, when
+enabled, adds its own `ecotracker-<mac>.local` hostname and `_everhome._tcp` service without interfering
+with that.
 
 ## Run it on the *original* OBI gateway (locked C3) → fully local <a id="stock-c3"></a>
 
@@ -543,6 +549,8 @@ Notes:
   forgotten switch can't leave the STREAM regulating against fiction.
 - The app's meter status dot is an "in active use" flag, not a reachability check — judge success by the
   **"being polled"** status line in the settings card, not by the app.
+- While enabled, the emulation advertises `ecotracker-<mac>.local` plus the `_everhome._tcp` service in
+  addition to the always-on gateway mDNS hostname (`http://<name>.local/`).
 - The emulated identity (serial + MAC under everHome's `B4:3A:45` OUI) is generated once and persisted, so the
   pairing survives reboots and firmware updates. The published energy counters are kept monotonic even across
   a reader switch, because a consumer that sees its meter run backwards may reject it.
@@ -578,6 +586,7 @@ The firmware is split so the radio state machine and the network stack never blo
 | [`include/obi_ecdh.h`](include/obi_ecdh.h) · [`src/obi_ecdh.cpp`](src/obi_ecdh.cpp) | mbedTLS secp256r1 key-pair + shared secret (TEA key = first 16 bytes of shared X) |
 | [`include/reader.h`](include/reader.h) | Shared `Reader` state (identity, key, telemetry, interval, bootloader flag) + the web↔LoRa API |
 | [`include/gateway_web.h`](include/gateway_web.h) · [`src/gateway_web.cpp`](src/gateway_web.cpp) | WiFiManager portal, HTTP dashboard, REST API, MQTT client (publish + command RX) — pinned to core 0 |
+| [`include/gw_mdns.h`](include/gw_mdns.h) · [`src/gw_mdns.cpp`](src/gw_mdns.cpp) | always-on gateway mDNS (`<gateway-name>.local`, `_http._tcp`); EcoTracker adds its own hostname/service |
 | [`include/board_config.h`](include/board_config.h) | Pin presets per board |
 | [`platformio.ini`](platformio.ini) | Build envs + library deps (RadioLib, WiFiManager, PubSubClient) |
 
@@ -788,7 +797,13 @@ pio device monitor -b 115200
 unter `192.168.4.1`. Verbinde dich damit, gib dein WLAN (und optional MQTT) ein, speichern. Das Dashboard ist
 dann unter der im seriellen Log ausgegebenen IP erreichbar (`http://‹geräte-ip›/`). LoRa läuft sofort —
 schalte die Hersteller-Bridge **aus**, und die Reader koppeln sich innerhalb einer Minute von selbst an
-dieses Gateway.
+dieses Gateway. Sobald WLAN steht, annonciert das Gateway zusätzlich einen mDNS-Namen aus dem Gateway-Anzeigenamen
+(`http://‹name›.local/`; Standard `obi-gateway-‹letzte-3-MAC-Bytes›.local`). Öffentliche mDNS-Hostnamen
+annoncieren routbare Adressen (ULA/globale IPv6-Adressen, plus IPv4 solange vorhanden); die
+`fe80::`-Link-Local-Adresse wird nur als Fallback ergänzt, wenn keine globale/ULA-IPv6-Adresse existiert — so
+erhalten IPv6-only-Clients die nutzbare ULA, wenn eine vorhanden ist. Die EcoTracker-Emulation
+ergänzt bei Bedarf ihren eigenen Hostnamen `ecotracker-<mac>.local` und den Dienst `_everhome._tcp`, ohne den
+allgemeinen mDNS-Namen zu beeinflussen.
 
 ## Auf dem *originalen* OBI-Gateway betreiben (gesperrter C3) → komplett lokal <a id="stock-c3-de"></a>
 
@@ -1152,6 +1167,8 @@ die Einheiten, die der Reader ohnehin liefert, es wird also nichts umgerechnet o
 
 Hinweise:
 
+- Solange die Emulation aktiv ist, annonciert sie zusätzlich zum immer vorhandenen Gateway-mDNS-Namen
+  (`http://‹name›.local/`) den Hostnamen `ecotracker-<mac>.local` samt Dienst `_everhome._tcp`.
 - `GET /v1/json` wird auch bei gesetztem Dashboard-Passwort **ohne Login** ausgeliefert — der Mikrocontroller
   des STREAM kann sich nicht anmelden. Sichtbar sind nur die W/Wh-Werte des einen Readers; solange die
   Funktion aus ist (Standard), antwortet der Pfad mit 404. Wer den Zugriff trotzdem einschränken will, kann in

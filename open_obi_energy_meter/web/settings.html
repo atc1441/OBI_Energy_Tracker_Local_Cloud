@@ -93,7 +93,7 @@ button:disabled{opacity:.5;cursor:default}
  <div class=card>
   <h3>🏷 <span id=hgwname>Gateway-Name</span></h3>
   <div class=stat id=gwnstat>…</div>
-  <label id=lgwname>Anzeigename (leer = Standard, auch in Home Assistant)</label>
+  <label id=lgwname>Anzeigename (leer = Standard, auch in Home Assistant und für die mDNS-Adresse)</label>
   <input id=gwname placeholder="OBI Gateway …">
   <div class=row><button onclick=saveGwName()><span id=bgwname>Speichern</span></button><span class=msg id=gwnmsg></span></div>
  </div>
@@ -299,7 +299,7 @@ $('stipwarn').textContent=t('⚠️ Eine falsche IP/Gateway/Subnetzmaske kann da
 $('lhost').textContent=t('Server','Server');$('luser').textContent=t('Benutzer','User');$('lpass').textContent=t('Passwort','Password');
 $('ltopic').textContent=t('Basis-Topic','Base topic');$('bmsave').textContent=t('Speichern','Save');$('bdisc').textContent=t('Discovery senden','Send discovery');
 $('btls').textContent=t('TLS prüfen','Check TLS');$('ltls').textContent=t('MQTTS (TLS-Verschlüsselung)','MQTTS (TLS encryption)');$('lca').textContent=t('CA-Zertifikat (PEM, optional)','CA certificate (PEM, optional)');
-$('hgwname').textContent=t('Gateway-Name','Gateway name');$('lgwname').textContent=t('Anzeigename (leer = Standard, auch in Home Assistant)','Display name (blank = default, also used in Home Assistant)');$('bgwname').textContent=t('Speichern','Save');
+$('hgwname').textContent=t('Gateway-Name','Gateway name');$('lgwname').textContent=t('Anzeigename (leer = Standard, auch in Home Assistant und für die mDNS-Adresse)','Display name (blank = default, also used in Home Assistant and for the mDNS address)');$('bgwname').textContent=t('Speichern','Save');
 $('hauth').textContent=t('Web-Zugang','Web access');$('lauser').textContent=t('Benutzer (leer = offen)','User (blank = open)');$('lapass').textContent=t('Passwort','Password');$('basave').textContent=t('Speichern','Save');$('blogout').textContent=t('Abmelden','Log out');
 $('lman2').textContent=t('Manuell flashen (.bin dieses Boards)','Manual flash (.bin for this board)');$('bflash').textContent=t('Flashen & neustart','Flash & reboot');
 $('lfr').textContent=t('Werkseinstellungen','Factory reset');$('bfr').textContent=t('Auf Werkseinstellungen zurücksetzen','Reset to factory settings');
@@ -404,7 +404,9 @@ async function load(){try{
                                            :t('kein RAM-Puffer (zu wenig Heap)','no RAM buffer (not enough heap)'))):'';
     $('caphist').textContent=($('caphist').dataset.base||'')+extra; }
   { const orig='OBI Gateway '+s.gw;
-    $('gwnstat').innerHTML=s.gw_custom_name?`${t('aktiv als','active as')} <code>${esc(s.gw_custom_name)}</code> · ${t('original','original')}: <code>${orig}</code>`:`${t('Standardname aktiv','using the default name')}: <code>${orig}</code>`; }
+    const md=s.mdns||{};
+    const mdtxt=md.host?` · mDNS: <code>http://${esc(md.host)}.local/</code>`+(md.advertised?'':` (${t('offline','offline')})`):'';
+    $('gwnstat').innerHTML=(s.gw_custom_name?`${t('aktiv als','active as')} <code>${esc(s.gw_custom_name)}</code> · ${t('original','original')}: <code>${orig}</code>`:`${t('Standardname aktiv','using the default name')}: <code>${orig}</code>`)+mdtxt; }
   { const si=s.static_ip||{};
     $('stipstat').innerHTML=(si.on?`<span class="dot on"></span>${t('statisch konfiguriert','static configured')}: <code>${esc(si.ip)}</code>`:`<span class="dot idle"></span>${t('DHCP (automatisch)','DHCP (automatic)')}`)+
      ` · ${t('aktuell aktiv','currently active')}: ${ipListHtml(s)}`; }

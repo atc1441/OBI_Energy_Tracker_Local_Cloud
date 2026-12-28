@@ -13,7 +13,8 @@
 #include "ecotracker.h"
 #include "reader.h"
 #include "net.h"
-#include <ESPmDNS.h>
+#include "gw_mdns.h"
+#include <mdns.h>
 #include <Preferences.h>
 #include <esp_mac.h>
 #include <esp_random.h>
@@ -277,18 +278,31 @@ void eco_handle_v1json() {
 // record is not a convenience -- without it the meter cannot be added at all.
 static void ecoMdnsStop() {
   if (!g_mdnsUp) return;
-  MDNS.end();
-  g_mdnsUp = false;
-  Serial.println("[eco] mDNS record withdrawn");
+  if (gw_mdns_up()) {
+    mdns_service_remove_for_host(ecoHostname(), "_everhome", "_tcp", ecoHostname());
+    mdns_delegate_hostname_remove(ecoHostname());
+    Serial.println("[eco] mDNS service withdrawn");
+  }
+  g_mdnsUp = false; g_mdnsKey = "";
 }
 static void ecoMdnsStart(const String &addr, const String &key) {
   ecoMdnsStop();
-  if (!MDNS.begin(ecoHostname())) { Serial.println("[eco] mDNS start FAILED"); return; }
-  MDNS.setInstanceName(ecoHostname());
-  MDNS.addService("everhome", "tcp", 80);
-  MDNS.addServiceTxt("everhome", "tcp", "ip", addr.c_str());
-  MDNS.addServiceTxt("everhome", "tcp", "serial", (const char *)g_ecoSerial);
-  MDNS.addServiceTxt("everhome", "tcp", "productid", ECOTRACKER_PRODUCTID);
+  if (!gw_mdns_up()) return;
+  if (!gw_mdns_delegate_host(ecoHostname())) {
+    Serial.printf("[eco] mDNS host %s could not be added\n", ecoHostname());
+    return;
+  }
+  String ip = addr;
+  mdns_txt_item_t txt[] = {
+    {"ip", ip.c_str()},
+    {"serial", (const char *)g_ecoSerial},
+    {"productid", ECOTRACKER_PRODUCTID},
+  };
+  if (mdns_service_add_for_host(ecoHostname(), "_everhome", "_tcp", ecoHostname(), 80, txt, 3) != ESP_OK) {
+    mdns_delegate_hostname_remove(ecoHostname());
+    Serial.println("[eco] mDNS service add FAILED");
+    return;
+  }
   g_mdnsUp = true; g_mdnsKey = key;
   Serial.printf("[eco] advertising %s._everhome._tcp on %s:80 (serial %s, mac %s)\n",
                 ecoHostname(), addr.c_str(), g_ecoSerial, ecoMac());
@@ -298,7 +312,7 @@ void eco_service(bool wifiUp) {
   if (!g_ecoOn || !wifiUp) { ecoMdnsStop(); return; }
   String addr = net_primary_address();
   if (!addr.length()) return;
-  String key = net_ipv4() + "|" + net_ipv6_linklocal() + "|" + net_ipv6_global() + "|" + net_ipv6_ula();
+  String key = String(gw_mdns_generation()) + "|" + net_ipv4() + "|" + net_ipv6_linklocal() + "|" + net_ipv6_global() + "|" + net_ipv6_ula();
   if (!g_mdnsUp || key != g_mdnsKey) ecoMdnsStart(addr, key);
 }
 
