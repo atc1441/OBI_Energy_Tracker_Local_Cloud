@@ -227,6 +227,16 @@ running firmware kept (brick-safe dual-OTA). The build → flash → verify loop
 - The web/MQTT stack runs on **core 0** while LoRa runs on **core 1**, so HTTP traffic never stutters the
   radio timing.
 
+### Dual-stack networking (IPv4/IPv6)
+
+The gateway works over IPv4 or IPv6: the dashboard/REST API, reader firmware upload, gateway self-OTA upload, MQTT/MQTTS, NTP, and EcoTracker HTTP/mDNS all reach it on either stack. IPv6 uses SLAAC with DNS from RDNSS; both router-advertised global (`2000::/3`) and ULA (`fc00::/7`) prefixes are supported (the ULA is exposed as `ipv6_ula` in `/api/status` and shown in the UI), and a ULA alone is enough to bring the network up. DHCPv6 and manual IPv6 address/DNS settings are not supported, and the setup AP stays IPv4 (`192.168.4.1`). The static IP form remains IPv4-only.
+
+- **GitHub release check/OTA requires IPv4** (GitHub has no AAAA records). On IPv6-only links use Settings → Firmware upload (`/api/selfupdate`) or MQTT OTA.
+- **FTP history backup requires IPv4/PASV**; on IPv6-only links use `/api/history/csv`.
+- **MQTT/NTP accept IPv6 literals**; for MQTTS prefer a DNS name, because an IP-literal broker needs an IP SAN in its certificate.
+- **EcoFlow's app may only pair an EcoTracker via IPv4** — a vendor limitation.
+- **IPv6 makes the dashboard reachable globally**: keep web auth enabled and use firewall/router rules as appropriate.
+
 ### On-board e-paper display (Heltec Vision Master E290)
 
 If you build the `vision_master_e290` env, the 2.9″ e-paper (DEPG0290BNS800 / SSD1680, 296×128) shows a live
@@ -831,6 +841,16 @@ Build-→-Flash-→-Verify-Ablauf und die Endpoint-Details stehen in [`PROJECT_N
 - **DE/EN-Umschalter**, im Browser gemerkt.
 - **Nachtmodus** in den Einstellungen hält die Status-LED im Normalbetrieb dunkel: WLAN-Heartbeat, LoRa-Empfangsblitze **und** das Muster für „kein WLAN / Setup-AP" sind stumm — ein Router, der sein WLAN nachts abschaltet, lässt die LED damit nicht mehr bis zum Morgen blinken. Zwei Anzeigen bleiben, beide für jemanden, der direkt am Gerät steht: ein laufendes OTA (nach Sekunden vorbei, Bedeutung „jetzt nicht vom Strom trennen") und das schnelle Blinken, während die Gehäusetaste in Richtung Werksreset gehalten wird. Ein Gateway ohne konfiguriertes WLAN blinkt weiterhin — der Nachtmodus ist standardmäßig aus und wird vom Werksreset gelöscht.
 - Der Web-/MQTT-Stack läuft auf **Core 0**, LoRa auf **Core 1**, damit HTTP-Verkehr das Funk-Timing nie stört.
+
+### Dual-Stack-Netzwerk (IPv4/IPv6)
+
+Das Gateway funktioniert über IPv4 oder IPv6: Dashboard/REST-API, Reader-Firmware-Upload, Self-OTA-Upload des Gateways, MQTT/MQTTS, NTP sowie EcoTracker-HTTP/mDNS sind über beide Stacks erreichbar. IPv6 nutzt SLAAC und DNS über RDNSS; sowohl vom Router annoncierte globale Prefixe (`2000::/3`) als auch ULA-Prefixe (`fc00::/7`) werden unterstützt (die ULA steht als `ipv6_ula` in `/api/status` und wird in der UI angezeigt); auch eine ULA allein reicht für ein funktionierendes Netz. DHCPv6 und manuelle IPv6-Adress-/DNS-Einstellungen werden nicht unterstützt, der Setup-AP bleibt IPv4 (`192.168.4.1`). Das statische-IP-Formular bleibt IPv4-only.
+
+- **GitHub-Release-Prüfung/OTA benötigt IPv4** (GitHub hat keine AAAA-Records). Bei reinen IPv6-Verbindungen Einstellungen → Firmware-Upload (`/api/selfupdate`) oder MQTT-OTA verwenden.
+- **FTP-Historien-Backup benötigt IPv4/PASV**; bei reinen IPv6-Verbindungen `/api/history/csv` verwenden.
+- **MQTT/NTP akzeptieren IPv6-Literale**; für MQTTS besser einen DNS-Namen verwenden, da ein IP-Literal-Broker eine IP-SAN im Zertifikat braucht.
+- **Die EcoFlow-App kann einen EcoTracker evtl. nur über IPv4 koppeln** — eine Einschränkung des Herstellers.
+- **IPv6 macht das Dashboard global erreichbar**: Web-Auth aktiviert lassen und Firewall-/Router-Regeln passend setzen.
 
 ### On-Board-E-Ink-Display (Heltec Vision Master E290)
 

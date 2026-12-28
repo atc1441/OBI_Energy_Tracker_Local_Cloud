@@ -277,6 +277,9 @@ const _f=window.fetch;window.fetch=(...a)=>_f(...a).then(r=>{if(r.status==401)lo
 const de=(localStorage.getItem('lang')||'de')=='de';
 const t=(d,e)=>de?d:e;
 const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const ipList=s=>[...new Set([s.ipv6_ula,s.ipv6_global,s.ipv6_linklocal,s.ipv4,s.ip].filter(Boolean))];
+const ipListHtml=s=>ipList(s).map(a=>`<code>${esc(a)}</code>`).join(' · ');
+const urlHost=a=>a&&a.indexOf(':')>=0?'['+a+']':a;
 function setL(x){localStorage.setItem('lang',x);location.reload();}   // switch language + re-render
 $('l'+(de?'de':'en')).className='act';                                // mark the active language button
 // h:mm:ss (or m:ss under an hour) countdown text -- re-derived from the server's next_check_s on every
@@ -379,7 +382,7 @@ let cfg=false,tzc=false,ghc=false,loraSfc=false,ftpc=false,ghBusy=false,ecoc=fal
 function loraSfChanged(){$('lorawarn9').style.display=$('lorasf').value==='9'?'':'none';}
 async function load(){try{
   const s=await(await fetch('/api/status')).json();
-  $('wfstat').innerHTML=s.wifi?`<span class="dot on"></span>${t('Verbunden','Connected')} · ${s.ip} · ${s.wifi_rssi} dBm`:`<span class="dot off"></span>${t('nicht verbunden','offline')}`;
+  $('wfstat').innerHTML=s.wifi?`<span class="dot on"></span>${t('Verbunden','Connected')} · ${ipListHtml(s)} · ${s.wifi_rssi} dBm`:`<span class="dot off"></span>${t('nicht verbunden','offline')}`;
   if(s.ap)$('apstat').innerHTML=`<code>${s.ap.ssid}</code> — `+(s.ap.pass_set?`<span class="dot on"></span>${t('passwortgeschützt','password-protected')}`:`<span class="dot idle"></span>${t('offen — kein Passwort','open — no password')}`);
   const q=s.mqtt;
   const tls=q.tls?' · 🔒TLS':'';
@@ -404,7 +407,7 @@ async function load(){try{
     $('gwnstat').innerHTML=s.gw_custom_name?`${t('aktiv als','active as')} <code>${esc(s.gw_custom_name)}</code> · ${t('original','original')}: <code>${orig}</code>`:`${t('Standardname aktiv','using the default name')}: <code>${orig}</code>`; }
   { const si=s.static_ip||{};
     $('stipstat').innerHTML=(si.on?`<span class="dot on"></span>${t('statisch konfiguriert','static configured')}: <code>${esc(si.ip)}</code>`:`<span class="dot idle"></span>${t('DHCP (automatisch)','DHCP (automatic)')}`)+
-     ` · ${t('aktuell aktiv','currently active')}: <code>${s.ip}</code>`; }
+     ` · ${t('aktuell aktiv','currently active')}: ${ipListHtml(s)}`; }
   $('austat').innerHTML=(s.auth&&s.auth.enabled)?`<span class="dot on"></span>${t('geschützt als','protected as')} <code>${s.auth.user}</code>`:`<span class="dot idle"></span>${t('offen — kein Passwort','open — no password')}`;
   $('fwcur').innerHTML=`${t('Aktuell','Current')}: <code>${s.fw?s.fw.version:'?'}</code> (${s.fw?s.fw.target:''})`;
   if(s.lora_sf&&!loraSfc){loraSfc=true;$('lorasf').value=s.lora_sf;loraSfChanged();}
@@ -435,7 +438,7 @@ async function load(){try{
     :!ec.advertised?`<span class="dot off"></span>${t('aktiv, aber nicht angekündigt (kein WLAN?)','enabled, but not advertised (no WiFi?)')}`
     :(lp>=0&&lp<60)?`<span class="dot on"></span>${t('wird abgefragt — letzte Abfrage vor '+lp+' s','being polled — last request '+lp+' s ago')}${ec.active_reader?' · Reader <code>'+ec.active_reader+'</code>':''}`
     :`<span class="dot on"></span>${t('angekündigt — noch keine Abfrage vom EcoFlow','advertised — no poll from the EcoFlow yet')}`;
-   $('ecoid').innerHTML=ec.enabled?`mDNS <code>${ec.host}</code> · ${t('Seriennr.','serial')} <code>${ec.serial}</code> · <code>http://${s.ip}/v1/json</code>`+(ec.allow?` · ${t('Allowlist aktiv','allowlist active')}${ec.denied?` (${ec.denied} ${t('abgewiesen','denied')})`:''}`:''):'';
+   $('ecoid').innerHTML=ec.enabled?`mDNS <code>${ec.host}</code> · ${t('Seriennr.','serial')} <code>${ec.serial}</code> · <code>http://${urlHost(s.ip)}/v1/json</code>`+(ec.allow?` · ${t('Allowlist aktiv','allowlist active')}${ec.denied?` (${ec.denied} ${t('abgewiesen','denied')})`:''}`:''):'';
    ecoPairing=!!ec.pairing;
    $('becopair').textContent=ecoPairing?t('Kopplungsmodus beenden','Stop pairing mode'):t('Kopplungsmodus (15 min)','Pairing mode (15 min)');
    $('ecopairhint').textContent=ecoPairing
