@@ -1273,7 +1273,7 @@ static void handleStaticIp() {
 
 // (Re)start the SNTP client with the user-set NTP server (custom first, public pools as fallback) and zone.
 static void syncNtp() {
-  configTzTime(g_tz, g_ntp, "pool.ntp.org", "time.nist.gov");
+  net_sync_ntp(g_tz, g_ntp);
 }
 
 // Self-heals a corrupted system clock. esp_restart() (used by every self-OTA reboot on this device) does

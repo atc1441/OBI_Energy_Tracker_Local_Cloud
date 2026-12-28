@@ -2,8 +2,13 @@
 
 #include <WiFi.h>
 #include <esp_netif.h>
+#include <esp_sntp.h>
+#include <lwip/ip_addr.h>
+#include <lwip/ip6_addr.h>
 #include <lwip/netdb.h>
 #include <lwip/sockets.h>
+#include <stdlib.h>
+#include <time.h>
 
 // IDF 6.x dropped this setter; there CONFIG_LWIP_IPV6_AUTOCONFIG enables it by default.
 extern "C" esp_err_t esp_netif_set_ip6_autoconfig_enabled(esp_netif_t *, esp_ip6_addr_type_t) __attribute__((weak));
@@ -361,4 +366,67 @@ bool net_connect_tls(
   }
   if (errorOut) *errorOut = error;
   return ok;
+}
+
+static bool ntp_resolve(const char *server, IPAddress &out) {
+  if (!server || !server[0]) {
+    return false;
+  }
+  IPAddress literal;
+  if (literal.fromString(server)) {
+    out = literal;
+    return true;
+  }
+  if (net_has_ipv4() && resolve_family(server, AF_INET, out)) {
+    return true;
+  }
+  if (has_usable_ipv6() && resolve_family(server, AF_INET6, out)) {
+    return true;
+  }
+  return false;
+}
+
+static void set_sntp_server_ip(IPAddress ip) {
+  ip_addr_t addr;
+  memset(&addr, 0, sizeof(addr));
+  if (ip.type() == IPv6) {
+    addr.type = IPADDR_TYPE_V6;
+    memcpy(addr.u_addr.ip6.addr, &ip[0], 16);
+    ip6_addr_set_zone(&addr.u_addr.ip6, ip.zone());
+  } else {
+    addr.type = IPADDR_TYPE_V4;
+    addr.u_addr.ip4.addr = (uint32_t)ip;
+  }
+  esp_sntp_setserver(0, &addr);
+}
+
+void net_sync_ntp(const char *tz, const char *server) {
+  IPAddress ip;
+  const bool have_server = server && server[0];
+  IPAddress literal;
+  bool have_ip = have_server && literal.fromString(server);
+  if (have_ip) {
+    ip = literal;
+  } else if (have_server && !net_has_ipv4()) {
+    // IPv6-only: resolve AAAA here (lwIP SNTP is IPv4-first); on IPv4 leave DNS to lwIP to avoid blocking webTask.
+    have_ip = ntp_resolve(server, ip);
+  }
+
+  // Do NOT wrap in LOCK_TCPIP_CORE(): esp_sntp_* already lock the lwIP core and would self-deadlock.
+  if (esp_sntp_enabled()) {
+    esp_sntp_stop();
+  }
+  esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+
+  if (have_ip) {
+    set_sntp_server_ip(ip);
+  } else if (have_server) {
+    esp_sntp_setservername(0, server);
+  }
+  esp_sntp_setservername(1, "pool.ntp.org");
+  esp_sntp_setservername(2, "time.nist.gov");
+  esp_sntp_init();
+
+  setenv("TZ", tz, 1);
+  tzset();
 }

@@ -24,3 +24,4 @@ bool net_connect_tls(
   NetworkClientSecure &c, const char *host, uint16_t port, uint32_t timeout_ms, const char *ca, bool insecure,
   String *error = nullptr
 );
+void net_sync_ntp(const char *tz, const char *server);
