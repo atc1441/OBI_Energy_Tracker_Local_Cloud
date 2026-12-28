@@ -1,7 +1,7 @@
 <a id="english"></a>
 # Open OBI Energy Meter — ESP32 + SX1262 LoRa gateway
 
-Optional encrypted BLE power output in normal gateway builds (disabled by default):
+Optional encrypted BLE power output in normal gateway builds (opt-in, disabled by default):
 [BTHome build, configuration and validation](BTHOME.md).
 Experimental; physical OBI hardware validation is pending.
 

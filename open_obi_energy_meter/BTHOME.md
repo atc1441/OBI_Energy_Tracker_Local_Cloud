@@ -1,9 +1,13 @@
 # BTHome BLE power output
 
-All normal gateway builds include optional encrypted BTHome v2 output, disabled
-by default. Once enabled, the gateway advertises the selected LoRa reader's
-instantaneous power using its ESP32 Bluetooth radio. The original reader stays
-unchanged. This does not add Zigbee support.
+The normal gateway builds can include optional encrypted BTHome v2 output, but
+it is disabled by default at compile time (`custom_bthome =` and no NimBLE
+dependency). Enable it with `custom_bthome = -D OBI_BTHOME` and
+`custom_bthome_deps = h2zero/NimBLE-Arduino @ 2.6.1` under `[env]` in the
+git-ignored `platformio.local.ini`. Once enabled at runtime, the gateway
+advertises the selected LoRa reader's instantaneous power using its ESP32
+Bluetooth radio. The original reader stays unchanged. This does not add Zigbee
+support.
 
 **Status: compiled, host-tested and radio-tested on a generic ESP32-C3;
 physical OBI hardware validation pending.**
@@ -19,7 +23,15 @@ network traffic, reader compatibility or operation on an unknown OBI revision.
 
 ## Build
 
-From this directory:
+From this directory, first enable BTHome in `platformio.local.ini`:
+
+```ini
+[env]
+custom_bthome = -D OBI_BTHOME
+custom_bthome_deps = h2zero/NimBLE-Arduino @ 2.6.1
+```
+
+Then build:
 
 ```sh
 pio run -e obi_gateway_c3
@@ -77,15 +89,10 @@ BTHome off therefore stores the new configuration, answers `"reboot_required": t
 
 **Linking the code at all still costs about 15 KB, even switched off.** On the ESP32-C3 that is not the
 controller's releasable BSS: `esp_bt_mem_release` returns only ~2 KB before the controller starts, and
-the rest only disappears if NimBLE is not linked. Installations that will never use BTHome should leave
-it out of the build. One line in the git-ignored `platformio.local.ini` does it:
-
-```ini
-[env]
-custom_bthome =
-```
-
-That also saves about 126 KB of flash and changes nothing else in the firmware.
+the rest only disappears if NimBLE is not linked. That is why all default builds leave BTHome and
+NimBLE out; the opt-in `custom_bthome`/`custom_bthome_deps` lines in the git-ignored
+`platformio.local.ini` add them back. Leaving them out saves about 126 KB of flash and changes
+nothing else in the firmware.
 
 **Reader-firmware updates want one large contiguous block.** `gw_ota_begin()` allocates a whole reader
 image in a single `malloc()` (~45 KB for the `reader_modded_*` images), so it is bounded by the largest
@@ -224,8 +231,12 @@ Undefined-behaviour checks run with traps enabled in the native binaries.
 
 ## Deutsch
 
-Alle normalen Gateway-Builds enthalten verschlüsseltes BTHome, standardmäßig
-ausgeschaltet. Für die originale Bridge bleibt der Build `obi_gateway_c3`.
+Die normalen Gateway-Builds können verschlüsseltes BTHome enthalten, das ist
+aber standardmäßig beim Bauen deaktiviert (`custom_bthome =` und ohne
+NimBLE-Abhängigkeit). Einschalten mit `custom_bthome = -D OBI_BTHOME` und
+`custom_bthome_deps = h2zero/NimBLE-Arduino @ 2.6.1` unter `[env]` in der
+ignorierten `platformio.local.ini`. Für die originale Bridge bleibt der Build
+`obi_gateway_c3`.
 Der Lesekopf sendet weiterhin LoRa. Übertragen wird die aktuelle
 vorzeichenbehaftete Leistung, entsprechend `power_sint32` in ESPHome.
 
