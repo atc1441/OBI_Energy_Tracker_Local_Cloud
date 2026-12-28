@@ -8,6 +8,7 @@
 #include "web_assets.h"
 #include "reader.h"
 #include "flash_dbg.h"
+#include "net.h"
 #include "hist_ram.h"             // in-RAM sample ring for the reduced/off history storage modes
 #include <WiFi.h>
 #include <WiFiManager.h>          // tzapu/WiFiManager
@@ -17,6 +18,7 @@
 #include <WiFiClientSecure.h>     // HTTPS to api.github.com / release asset host
 #include <mbedtls/x509_crt.h>     // /api/mqtt/tlsdiag: parse + verify the broker chain by hand
 #include <memory>                 // std::unique_ptr<WiFiClientSecure> -- see ghOtaTask()'s resolveAndGet()
+#include <esp_wifi.h>             // wifi_config_t for saved STA credentials
 #include <esp_partition.h>        // partition list for the /debug hex editor
 #include <esp_ota_ops.h>           // running/inactive OTA partition -- /debug flash map
 #include <esp_image_format.h>      // esp_image_get_metadata() -- real firmware byte size for the flash map
@@ -261,7 +263,7 @@ static char     g_apPass[64] = "";
 // Custom DHCP / static IP for the STA (router-facing) link. Off by default (plain DHCP, unchanged behavior).
 // ESP32's WiFi.config() is a per-power-cycle call, NOT itself NVS-persisted like the SSID/PSK are -- so
 // applyStaticIp() (below, near the WiFi connect helpers) re-applies this from these globals immediately
-// before every single WiFi.begin()/autoConnect()/startConfigPortal() call, every time. A bad value here
+// before every single WiFi.begin()/net_connect()/startConfigPortal() call, every time. A bad value here
 // (wrong subnet/gateway) can make the dashboard unreachable over the network -- recovery is the same
 // case-button factory reset that already exists for a forgotten WiFi password (wipes NVS "obigw", these
 // keys included, back to plain DHCP). Configured via /api/staticip; validated there (must parse as IPv4).
@@ -570,9 +572,18 @@ static String statusJson() {
   j += ",\"num_fmt\":" + String(g_numFmt);   // 0=auto(follow lang) 1=EU (1.234,56) 2=US (1,234.56)
   j += ",\"hide_unbound\":" + String(g_hideUnbound ? "true" : "false");
   j += ",\"lora_sf\":" + String(g_loraSF);   // SF actually running since boot -- see /api/lora/sf
+  bool has4 = net_has_ipv4();
+  bool has6 = net_has_ipv6_linklocal() || net_has_ipv6_global() || net_has_ipv6_ula();
+  const char *ipMode = (has4 && has6) ? "dual" : has4 ? "ipv4" : has6 ? "ipv6" : "none";
   j += ",\"wifi\":" + String(g_wifiOk ? "true" : "false");
-  j += ",\"ip\":\"" + (g_wifiOk ? WiFi.localIP().toString() : String("-")) + "\"";
-  j += ",\"wifi_rssi\":" + String(g_wifiOk ? WiFi.RSSI() : 0);
+  j += ",\"net_connected\":" + String(net_up() ? "true" : "false");
+  j += ",\"ip\":\"" + (g_wifiOk ? net_primary_address() : String("-")) + "\"";
+  j += ",\"ipv4\":" + jstr(net_ipv4().c_str());
+  j += ",\"ipv6_linklocal\":" + jstr(net_ipv6_linklocal().c_str());
+  j += ",\"ipv6_global\":" + jstr(net_ipv6_global().c_str());
+  j += ",\"ipv6_ula\":" + jstr(net_ipv6_ula().c_str());
+  j += ",\"ip_mode\":\"" + String(ipMode) + "\"";
+  j += ",\"wifi_rssi\":" + String(net_up() ? WiFi.RSSI() : 0);
   j += ",\"ap\":{\"ssid\":" + jstr(apSsid()) + ",\"pass_set\":" + String(g_apPass[0] ? "true" : "false") +
        ",\"limit\":" + String(g_apLimit ? "true" : "false") + "}";
   j += ",\"static_ip\":{\"on\":" + String(g_staticIpOn ? "true" : "false") + ",\"ip\":" + jstr(g_staticIp) +
@@ -581,11 +592,11 @@ static String statusJson() {
        // the CURRENTLY active values (DHCP-assigned or static, whichever is in effect right now) -- lets the
        // Settings page prefill the fields with today's real DHCP lease instead of blanks, so turning static
        // IP on for the first time starts from "what already works" rather than an empty form.
-       ",\"cur_ip\":" + jstr(g_wifiOk ? ipOrEmpty(WiFi.localIP()).c_str() : "") +
-       ",\"cur_sn\":" + jstr(g_wifiOk ? ipOrEmpty(WiFi.subnetMask()).c_str() : "") +
-       ",\"cur_gw\":" + jstr(g_wifiOk ? ipOrEmpty(WiFi.gatewayIP()).c_str() : "") +
-       ",\"cur_dns1\":" + jstr(g_wifiOk ? ipOrEmpty(WiFi.dnsIP(0)).c_str() : "") +
-       ",\"cur_dns2\":" + jstr(g_wifiOk ? ipOrEmpty(WiFi.dnsIP(1)).c_str() : "") + "}";
+       ",\"cur_ip\":" + jstr(has4 ? ipOrEmpty(WiFi.localIP()).c_str() : "") +
+       ",\"cur_sn\":" + jstr(has4 ? ipOrEmpty(WiFi.subnetMask()).c_str() : "") +
+       ",\"cur_gw\":" + jstr(has4 ? ipOrEmpty(WiFi.gatewayIP()).c_str() : "") +
+       ",\"cur_dns1\":" + jstr(has4 ? ipOrEmpty(WiFi.dnsIP(0)).c_str() : "") +
+       ",\"cur_dns2\":" + jstr(has4 ? ipOrEmpty(WiFi.dnsIP(1)).c_str() : "") + "}";
   { uint32_t nextS = 0;   // seconds until the next periodic check -- 0 when auto-update is off/mid-update
     if (g_ghAuto) {
       uint64_t intervalMs = (uint64_t)g_ghIntervalH * 3600000ULL;
@@ -1214,8 +1225,8 @@ static void handleApLimit() {
 // malformed value here could make the dashboard unreachable over the network once applied, so this refuses
 // rather than silently accepting garbage. Reboots right after saving (like handleReboot(): answer first,
 // then restart) so the new config actually takes effect immediately instead of silently waiting for whatever
-// the next unrelated reconnect happens to be -- the boot-time path (applyStaticIp()/applyWmStaticIp(), just
-// before wm.autoConnect()) is what picks it up.
+// the next unrelated reconnect happens to be -- the boot-time path (applyStaticIp(), just before the
+// saved-network net_connect()) is what picks it up.
 static void handleStaticIp() {
   bool on = server.arg("on") == "1" || server.arg("on") == "true";
   IPAddress t;
@@ -1276,7 +1287,7 @@ static void clampTimeSanity() {
   struct timeval tv = {0, 0};
   settimeofday(&tv, nullptr);
   Serial.println("[time] system clock was implausibly far in the future -- reset to epoch 0, forcing NTP resync");
-  if (WiFi.status() == WL_CONNECTED) syncNtp();
+  if (net_up()) syncNtp();
 }
 
 // Set the timezone (POSIX TZ string, e.g. "CET-1CEST,M3.5.0,M10.5.0/3") and/or the NTP server. Persisted,
@@ -1293,7 +1304,7 @@ static void handleTz() {
     prefs.begin("obigw", false); prefs.putString("ntp", g_ntp); prefs.end();
     Serial.printf("[ntp] set %s\n", g_ntp);
   }
-  if (WiFi.status() == WL_CONNECTED) syncNtp();
+  if (net_up()) syncNtp();
   server.send(200, "application/json", String("{\"ok\":true,\"tz\":") + jstr(g_tz) + ",\"ntp\":" + jstr(g_ntp) + "}");
 }
 
@@ -1482,7 +1493,7 @@ static bool verNewer(const char *a, const char *b) {
 // release grows.
 static bool githubLatest(String &tag, String &url, int *codeOut = nullptr) {
   if (codeOut) *codeOut = 0;
-  if (WiFi.status() != WL_CONNECTED) return false;
+  if (!net_up()) return false;
   WiFiClientSecure cli; cli.setInsecure();
   HTTPClient http; http.setUserAgent("OBI-Gateway");
   http.setConnectTimeout(9000); http.setTimeout(12000);
@@ -3551,17 +3562,17 @@ static void startServices() {
                                     // topic + a renamed reader, and PubSubClient silently DROPS an oversized
                                     // publish. Heap-allocated (not static RAM), so the extra 256 B is cheap.
   mqtt.setCallback(mqttCallback);          // <base>/<id>/set_interval command topic
-  bool sta = WiFi.status() == WL_CONNECTED;
+  bool sta = net_up();
   g_serverUp = true; g_wifiOk = sta;
   // Explicit, unconditional sync on every boot where WiFi is already up. Without this, syncNtp() only ever
-  // ran from the main loop's WiFi "conn != g_wifiOk" edge -- but startServices() runs AFTER wm.autoConnect()
-  // already connected, so g_wifiOk here gets initialized straight to `true` and that edge never fires on a
-  // plain reboot; it only ever fired on an actual drop-then-reconnect (or a manual /api/tz save, which calls
-  // syncNtp() itself). A boot that inherits a correct time from the RTC across the reboot (see
+  // ran from the main loop's WiFi "conn != g_wifiOk" edge -- but startServices() runs AFTER the boot-time
+  // STA connection already came up, so g_wifiOk here gets initialized straight to `true` and that edge never
+  // fires on a plain reboot; it only ever fired on an actual drop-then-reconnect (or a manual /api/tz save,
+  // which calls syncNtp() itself). A boot that inherits a correct time from the RTC across the reboot (see
   // clampTimeSanity()) would mask the gap by looking synced anyway, without ever actually having re-synced.
   if (sta) syncNtp();
-  Serial.printf("[web] dashboard up: http://%s/  (%s)\n",
-                (sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
+  String host = sta ? net_url_host() : WiFi.softAPIP().toString();
+  Serial.printf("[web] dashboard up: http://%s/  (%s)\n", host.c_str(),
                 sta ? "connected" : "setup AP — use the WiFi button to configure");
 }
 
@@ -3590,8 +3601,9 @@ static void handleWifiScan() {
 }
 
 // Re-applies the custom static IP (or explicitly releases back to DHCP) from the g_static* globals. Must be
-// called right before EVERY WiFi.begin()/autoConnect() -- WiFi.config() only affects the connection about to
-// be made, it isn't itself remembered by the WiFi driver across a later reconnect the way SSID/PSK are.
+// called right before EVERY WiFi.begin()/net_connect()/startConfigPortal() -- WiFi.config() only affects the
+// connection about to be made, it isn't itself remembered by the WiFi driver across a later reconnect the
+// way SSID/PSK are.
 // Passing all-zero addresses is the documented ESP32 Arduino way to say "use DHCP", which is also the
 // natural off-state here (g_staticIpOn false, or an incomplete/invalid entry) -- so this is safe to call
 // unconditionally on every connect attempt without needing to track whether one was already applied before.
@@ -3607,8 +3619,22 @@ static void applyStaticIp() {
   }
   WiFi.config(ip, gw, sn, d1, d2);
 }
-// WiFiManager manages its OWN connection attempts inside autoConnect()/startConfigPortal() (a plain
-// WiFi.config() call made beforehand isn't guaranteed to survive that), so those two also need the static
+// Saved STA SSID exists; reads wifi_config_t directly to avoid WiFiManager's unbounded String over-read.
+static bool savedWifiConfigured() {
+  wifi_config_t conf = {};
+  return esp_wifi_get_config(WIFI_IF_STA, &conf) == ESP_OK && conf.sta.ssid[0] != 0;
+}
+// Wait up to timeoutMs for IPv4 or routable IPv6 (not link-local alone).
+static bool waitNetUp(uint32_t timeoutMs) {
+  uint32_t start = millis();
+  while (millis() - start < timeoutMs) {
+    if (net_up()) return true;
+    vTaskDelay(pdMS_TO_TICKS(100));
+  }
+  return net_up();
+}
+// WiFiManager manages its OWN connection attempts inside startConfigPortal() (a plain
+// WiFi.config() call made beforehand isn't guaranteed to survive that), so the portal also needs the static
 // IP handed to WiFiManager directly. Only called when actually enabled+valid -- `wm` is a fresh object each
 // boot, so simply never calling this at all is equivalent to "unset" (DHCP), no explicit off-state needed.
 static void applyWmStaticIp() {
@@ -3622,8 +3648,8 @@ static void applyWmStaticIp() {
 }
 
 // Connect to a network chosen in the dashboard (no AP switch needed when already connected). We answer
-// BEFORE calling WiFi.begin(), because begin() drops the current link. Credentials persist to NVS, so
-// autoConnect() uses them on the next boot. The webTask connect/disconnect watcher updates AP + state.
+// BEFORE calling net_connect(), because connecting drops the current link. Credentials persist to NVS, so
+// the boot path reuses them on the next boot. The webTask connect/disconnect watcher updates AP + state.
 static void handleWifiConnect() {
   String ssid = server.arg("ssid"), pass = server.arg("pass");
   if (!ssid.length()) { server.send(400, "application/json", "{\"ok\":false,\"err\":\"ssid\"}"); return; }
@@ -3632,7 +3658,7 @@ static void handleWifiConnect() {
   WiFi.persistent(true);
   if (WiFi.getMode() == WIFI_MODE_AP) WiFi.mode(WIFI_AP_STA);   // keep AP up during the switch
   applyStaticIp();
-  WiFi.begin(ssid.c_str(), pass.c_str());
+  net_connect(ssid.c_str(), pass.c_str());
 }
 
 // Launch the WiFiManager config portal on demand (from webTask). Frees port 80 for WiFiManager, runs the
@@ -3650,7 +3676,11 @@ static void runPortal() {
   wm.startConfigPortal(apSsid(), g_apPass[0] ? g_apPass : nullptr);   // serves the WiFiManager UI until saved or 3-min timeout
   wm.setConfigPortalBlocking(false);
   wm.setConfigPortalTimeout(0);
-  if (WiFi.status() != WL_CONNECTED) { WiFi.mode(WIFI_AP_STA); WiFi.softAP(apSsid(), g_apPass[0] ? g_apPass : nullptr); g_apActive = true; }
+  if (!net_up()) {                 // the portal may have saved a new network -- give it time to come up
+    net_connect_saved();
+    waitNetUp(15000);
+  }
+  if (!net_up()) { WiFi.mode(WIFI_AP_STA); WiFi.softAP(apSsid(), g_apPass[0] ? g_apPass : nullptr); g_apActive = true; }
   else g_apActive = false;                 // connected -> no setup AP needed
   g_apWindow.start(millis());              // user asked for the portal -> fresh setup-AP window
   startServices();                         // dashboard back up (STA IP or 192.168.4.1)
@@ -4435,7 +4465,7 @@ static int epdSortedOrder(int order[]) {
 
 // signature of the *shown* state — a redraw only happens when this changes
 static String epdSignature() {
-  String s = (WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("ap")) +
+  String s = (net_up() ? net_primary_address() : String("ap")) +
              (g_mqttUp ? "|1" : "|0");
   int order[MAX_READERS], n = epdSortedOrder(order);
   for (int k = 0; k < n; k++) {
@@ -4454,7 +4484,7 @@ static void epdRender() {
     epd.setTextSize(1);
     epd.drawFastHLine(0, 20, epd.width(), GxEPD_BLACK);
     epd.setCursor(2, 25);
-    if (WiFi.status() == WL_CONNECTED) epd.printf("WiFi %s", WiFi.localIP().toString().c_str());
+    if (net_up())                      epd.printf("WiFi %s", net_primary_address().c_str());
     else if (g_apActive)               epd.printf("AP: %s / 192.168.4.1", apSsid());
     else                               epd.printf("WiFi offline, tap button for AP");   // only reachable with the AP limit on
     epd.setCursor(2, 37);
@@ -4575,9 +4605,14 @@ static void webTask(void *) {
   wm.setEnableConfigPortal(false);   // never auto-launch the portal — it's on-demand (WiFi button / runPortal)
   wm.setCaptivePortalEnable(false);  // no DNS-hijack redirect -> the OS won't auto-pop a captive window
   wm.setBreakAfterConfig(true);
-  applyStaticIp(); applyWmStaticIp();
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  net_begin();
+  applyStaticIp();
   Serial.printf("[web] WiFi: trying saved network (dashboard stays reachable either way, AP '%s')\n", apSsid());
-  if (!wm.autoConnect(apSsid(), g_apPass[0] ? g_apPass : nullptr)) {   // try saved creds only; on failure bring up our own AP for the dashboard
+  bool haveSaved = savedWifiConfigured();
+  if (haveSaved) net_connect_saved();
+  if (!haveSaved || !waitNetUp(15000)) {   // accept a global/ULA IPv6-only network too -- don't wait for IPv4 DHCP
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(apSsid(), g_apPass[0] ? g_apPass : nullptr);
     g_apActive = true;
@@ -4597,17 +4632,17 @@ static void webTask(void *) {
     if (g_apReq) { g_apReq = false; g_apWindow.start(millis()); Serial.println("[web] button: setup-AP window opened"); }
     bthome_service();
     // WiFi (re)connect edge: MQTT + NTP.
-    bool conn = WiFi.status() == WL_CONNECTED;
+    bool conn = net_up();
     if (conn != g_wifiOk) {
       g_wifiOk = conn;
       if (conn) {
         applyMqttClient();
         syncNtp();  // wall clock for history day-buckets (user-set zone + NTP server)
-        Serial.printf("[web] connected: http://%s/\n", WiFi.localIP().toString().c_str());
+        Serial.printf("[web] connected: http://%s/\n", net_primary_address().c_str());
       }
     }
     // Setup AP while offline; with the opt-in limit only inside its window (setup_ap.h).
-    bool wantAp = !conn && (!g_apLimit || g_apWindow.allowed(millis(), wm.getWiFiIsSaved(), WiFi.softAPgetStationNum()));
+    bool wantAp = !conn && (!g_apLimit || g_apWindow.allowed(millis(), savedWifiConfigured(), WiFi.softAPgetStationNum()));
     if (wantAp != g_apActive) {
       g_apActive = wantAp;
       if (wantAp) { WiFi.mode(WIFI_AP_STA); WiFi.softAP(apSsid(), g_apPass[0] ? g_apPass : nullptr); }
@@ -4621,7 +4656,7 @@ static void webTask(void *) {
         lastRetryMs = nowMs;
         Serial.println("[web] WiFi still down — retrying saved network");
         applyStaticIp();
-        WiFi.begin();   // non-blocking; reuses the SSID/PSK persisted in NVS (no-op if none saved yet)
+        net_connect_saved();   // non-blocking; reuses the SSID/PSK persisted in NVS (no-op if none saved yet)
       }
     }
     if (g_serverUp) {
@@ -4688,7 +4723,7 @@ static void webTask(void *) {
 
 void web_setup() { xTaskCreatePinnedToCore(webTask, "web", 12288, nullptr, 1, nullptr, 0); }
 void web_loop() {}
-bool web_wifi_connected() { return WiFi.status() == WL_CONNECTED; }
+bool web_wifi_connected() { return net_up(); }
 bool web_night_mode() { return g_nightMode; }
 
 // Wipe the network config so the device comes back up in the setup captive portal. Used by the
