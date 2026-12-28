@@ -376,6 +376,8 @@ static void applyMqttClient() {
   net.setConnectionTimeout(5000);      // TCP connect/socket budget for the plain client
   net.setTimeout(5000);
   mqtt.setSocketTimeout(5);            // PubSubClient's own read timeout while waiting for CONNACK etc. (default: 15 s)
+  net.stop();                      // drop any stale socket from a previous transport/broker
+  netTls.stop();
   if (g_mqttTls) {
     if (g_mqttCa.length()) netTls.setCACert(g_mqttCa.c_str());
     else                   netTls.setInsecure();     // encrypt only, don't validate the cert chain
@@ -1023,8 +1025,9 @@ static void handleMqttTlsDiag() {
   // Plain TCP first, on its own socket: mbedTLS reports a refused connection and a timed-out handshake
   // with the same -1, so without this step "nothing is listening there" would read like a TLS fault.
   WiFiClient tcp;
-  tcp.setTimeout(3);
-  bool tcpOk = tcp.connect(host.c_str(), (uint16_t)port) == 1;
+  tcp.setConnectionTimeout(3000);
+  tcp.setTimeout(3000);
+  bool tcpOk = net_connect_tcp(tcp, host.c_str(), (uint16_t)port, 3000);
   tcp.stop();
 
   bool shook = false;
@@ -1032,14 +1035,16 @@ static void handleMqttTlsDiag() {
   std::unique_ptr<WiFiClientSecure> probe;
   if (tcpOk) {
     probe.reset(new WiFiClientSecure());
-    probe->setInsecure();               // deliberately: we want the chain even when it does NOT verify
-    probe->setTimeout(5);
+    probe->setConnectionTimeout(5000);
+    probe->setTimeout(5000);
     probe->setHandshakeTimeout(5);
-    shook = probe->connect(host.c_str(), (uint16_t)port) == 1;
+    String tlsErr;
+    shook = net_connect_tls(*probe, host.c_str(), (uint16_t)port, 5000, nullptr, true, &tlsErr);
     if (!shook) {
       char eb[128] = {0};
       int le = probe->lastError(eb, sizeof eb);
       why = le ? String(le) + ": " + eb : String("TLS handshake failed");
+      if (tlsErr.length()) why += " [" + tlsErr + "]";
       if (le == -1) why += " (handshake timed out -- is this really a TLS port?)";
     }
   } else {
@@ -1494,6 +1499,7 @@ static bool verNewer(const char *a, const char *b) {
 static bool githubLatest(String &tag, String &url, int *codeOut = nullptr) {
   if (codeOut) *codeOut = 0;
   if (!net_up()) return false;
+  if (!net_has_ipv4()) { g_ghLastError = "GitHub requires IPv4 (no AAAA records)"; return false; }
   WiFiClientSecure cli; cli.setInsecure();
   HTTPClient http; http.setUserAgent("OBI-Gateway");
   http.setConnectTimeout(9000); http.setTimeout(12000);
@@ -1582,10 +1588,7 @@ static void ghOtaTask(void *) {
   // (mqttService() also skips while g_ghState==1, so it won't reconnect mid-flash). On success we reboot;
   // on failure MQTT reconnects on its own.
   mqtt.disconnect();
-  // Same pause as the self-update path (see handleSelfOtaUpload) -- this is the OTHER of the two places
-  // that call Update.begin(..., U_FLASH), so it needs the identical treatment.
-  otaHist_prepareForFlash();
-  bool ok = false;
+  bool ok = false, prepared = false;
   String tag, url;
   // Re-resolves the release/asset URL even though the caller (the auto-update loop, or the settings page's
   // own "check for updates") typically JUST did the same lookup seconds ago -- kept fresh here rather than
@@ -1655,6 +1658,9 @@ static void ghOtaTask(void *) {
     // an otherwise-good connection over a one-off allocation blip.
     bool began = false;
     if (code == 200 && len > 0) {
+      // Pause history flashing only once a real image is in hand (like handleSelfOtaUpload).
+      otaHist_prepareForFlash();
+      prepared = true;
       for (int b = 0; b < 5 && !began; b++) {
         if (b > 0) delay(500);
         began = Update.begin(len);
@@ -1734,10 +1740,12 @@ static void ghOtaTask(void *) {
       g_ghLastError = "GitHub download returned HTTP " + String(code);
     }   // code==0: g_ghLastError already set by resolveAndGet() with the specific hop/URL that failed
     http.end();
-  } else g_ghLastError = "no matching release asset found on GitHub for this board (" + String(FW_BUILD_TARGET) + ")";
+  } else if (!g_ghLastError.startsWith("GitHub requires IPv4")) {
+    g_ghLastError = "no matching release asset found on GitHub for this board (" + String(FW_BUILD_TARGET) + ")";
+  }
   g_ghState = ok ? 2 : 3;
   if (ok) { noteReboot("firmware update from GitHub"); delay(900); ESP.restart(); }
-  else otaHist_abortFlash();   // failed/rejected -- stay on current firmware, recover history right away
+  else if (prepared) otaHist_abortFlash();   // failed/rejected -- stay on current firmware, recover history right away
   vTaskDelete(nullptr);
 }
 // Start ghOtaTask() -- shared by the settings page, the auto-update loop and the HA update entity's install
@@ -3289,11 +3297,20 @@ static bool ftpUploadKind(WiFiClient &ctrl, const char *dirName, char idPrefix, 
 static void ftpUploadTask(void *) {
   bool ok = false;
   g_ftpLastError = "";
+  if (!net_has_ipv4()) {
+    g_ftpLastError = "FTP backup requires IPv4";
+    ftpLog(g_ftpLastError);
+    g_ftpLastResult = 2;
+    g_ftpLastRunS = timeValid() ? (uint32_t)time(nullptr) : 0;
+    g_ftpBusy = false;
+    vTaskDelete(nullptr);
+    return;
+  }
   ftpWindowBounds(g_ftpWinStart, g_ftpWinEnd);   // fixed for this whole run -- both buildDailyCsv() and
                                                   // ftpStorRaw() read it back for every reader below
   ftpLog("connecting to " + String(g_ftpHost) + ":" + String(g_ftpPort) + " ...");
   WiFiClient ctrl;
-  if (ctrl.connect(g_ftpHost, g_ftpPort, 10000)) {
+  if (net_connect_tcp4(ctrl, g_ftpHost, g_ftpPort, 10000)) {
     String banner;
     int bannerCode = ftpReadReply(ctrl, &banner);
     ftpLog(bannerCode == 0 ? String("<- (timeout waiting for banner)") : "<- " + String(bannerCode) + " " + banner);
@@ -4205,7 +4222,28 @@ static void mqttService() {
     lastTry = now;
     String cid = "obi-gw-" + String(gwId());                    // unique client id per gateway
     String avt = avtTopic();                                    // per-gateway availability (LWT) topic
-    if (mqtt.connect(cid.c_str(), g_mqttUser[0] ? g_mqttUser : nullptr, g_mqttPass[0] ? g_mqttPass : nullptr,
+    // Pre-connect so IPv6 works (PubSubClient resolves IPv4-only); reuse the socket across CONNACK retries.
+    bool preOk;
+    String connectErr;
+    if (g_mqttTls) {
+      preOk = netTls.connected() ||
+              net_connect_tls(netTls, g_mqttHost, g_mqttPort, 5000,
+                              g_mqttCa.length() ? g_mqttCa.c_str() : nullptr, g_mqttCa.length() == 0,
+                              &connectErr);
+    } else {
+      preOk = net.connected() || net_connect_tcp(net, g_mqttHost, g_mqttPort, 5000, &connectErr);
+    }
+    if (!preOk) {
+      g_mqttLastErr = String("connect: ") + connectErr;
+      if (g_mqttTls) {
+        char eb[128] = {0};
+        int le = netTls.lastError(eb, sizeof eb);
+        if (le) g_mqttLastErr += String(" | TLS ") + le + ": " + eb;
+      }
+      Serial.printf("[mqtt] connect to %s:%u failed: %s\n", g_mqttHost, (unsigned)g_mqttPort,
+                    g_mqttLastErr.c_str());
+      g_mqttState = mqtt.state();
+    } else if (mqtt.connect(cid.c_str(), g_mqttUser[0] ? g_mqttUser : nullptr, g_mqttPass[0] ? g_mqttPass : nullptr,
                      avt.c_str(), 0, true, "offline")) {          // broker publishes "offline" if we drop
       String sub = String(g_mqttTopic) + "/+/set_interval";     // one wildcard level = reader id
       mqtt.subscribe(sub.c_str());
@@ -4278,7 +4316,8 @@ static void mqttService() {
                     ",\"uptime_s\":" + String(gw_uptime_s()) +
                     ",\"heap_free\":" + String(ESP.getFreeHeap()) +
                     ",\"wifi_rssi\":" + String(WiFi.RSSI()) +
-                    ",\"ip\":\"" + WiFi.localIP().toString() + "\"" +
+                    ",\"ip\":\"" + net_primary_address() + "\"" +
+                    ",\"ipv6_ula\":\"" + net_ipv6_ula() + "\"" +
                     ",\"readers\":" + String(rcAll) +
                     ",\"readers_all\":" + String(rcAll) +
                     ",\"readers_bound\":" + String(rcBound) +
