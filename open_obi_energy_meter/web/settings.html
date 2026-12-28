@@ -163,7 +163,7 @@ button:disabled{opacity:.5;cursor:default}
     <option value=0>L1</option><option value=1>L2</option><option value=2>L3</option></select></div>
   </div>
   <label id=lecostale>Fehler melden, wenn Messwert älter als (Sekunden, 0 = nie)</label><input id=ecostale type=number min=0 max=65535 placeholder=300>
-  <label id=lecoallow>Erlaubte Clients für /v1/json (leer = alle)</label><input id=ecoallow maxlength=127 placeholder="192.168.1.50, 10.0.0.0/8">
+  <label id=lecoallow>Erlaubte Clients für /v1/json (leer = alle)</label><input id=ecoallow maxlength=127 placeholder="192.168.1.50, 10.0.0.0/8, fd00::/64">
   <div class=msg id=ecoallowhint style="margin:2px 0 8px"></div>
   <div class=msg id=ecoid style="margin-top:10px"></div>
   <div class=row><button onclick=saveEco()><span id=beco>Speichern</span></button><button onclick=ecoPair()><span id=becopair>Kopplungsmodus</span></button><span class=msg id=ecomsg></span></div>
@@ -332,7 +332,7 @@ $('oecosrc2').textContent=t('Nur berechnet (aus Zählerständen)','Calculated on
 $('lecoph').textContent=t('Phase (powerPhase1–3 im Payload)','Phase (powerPhase1–3 in the payload)');
 $('lecostale').textContent=t('Fehler melden, wenn Messwert älter als (Sekunden, 0 = nie)','Report an error once the reading is older than (seconds, 0 = never)');
 $('lecoallow').textContent=t('Erlaubte Clients für /v1/json (leer = alle im Netz)','Allowed clients for /v1/json (empty = anyone on the LAN)');
-$('ecoallowhint').textContent=t('Optional: IPv4-Adressen und/oder CIDR-Bereiche, kommagetrennt — z. B. die IP des STREAM. Andere Anfragen erhalten 403. Vorsicht bei DHCP: wechselt die IP des STREAM, wird er ausgesperrt — am besten eine feste Adresse im Router vergeben.','Optional: IPv4 addresses and/or CIDR ranges, comma-separated — e.g. the STREAM\'s IP. Other clients get 403. Mind DHCP: if the STREAM\'s IP changes it gets locked out — best give it a fixed address in the router.');
+$('ecoallowhint').textContent=t('Optional: IPv4/IPv6-Adressen und/oder CIDR-Bereiche, kommagetrennt — z. B. die IP des STREAM. Andere Anfragen erhalten 403. Vorsicht bei DHCP: wechselt die IP des STREAM, wird er ausgesperrt — am besten eine feste Adresse im Router vergeben.','Optional: IPv4/IPv6 addresses and/or CIDR ranges, comma-separated — e.g. the STREAM\'s IP. Other clients get 403. Mind DHCP: if the STREAM\'s IP changes it gets locked out — best give it a fixed address in the router.');
 $('beco').textContent=t('Speichern','Save');
 $('becopair').textContent=t('Kopplungsmodus (15 min)','Pairing mode (15 min)');
 $('hble').textContent=t('BTHome (verschlüsselte BLE-Leistungsausgabe)','BTHome (encrypted BLE power output)');
@@ -467,7 +467,7 @@ async function saveEco(){const m=$('ecomsg');m.textContent='…';
  const b=new URLSearchParams();b.set('on',$('ecoon').checked?'1':'0');b.set('reader',$('ecordr').value||'auto');
  b.set('src',$('ecosrc').value);b.set('stale',$('ecostale').value===''?300:$('ecostale').value);b.set('allow',$('ecoallow').value.trim());b.set('phase',$('ecoph').value);
  try{const r=await(await fetch('/api/ecotracker',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:b})).json();
-  if(r.err==='allow'){m.textContent=t('Allowlist ungültig — nur IPv4-Adressen / CIDR, kommagetrennt','invalid allowlist — IPv4 addresses / CIDR only, comma-separated');return;}
+  if(r.err==='allow'){m.textContent=t('Allowlist ungültig — nur IPv4/IPv6-Adressen / CIDR, kommagetrennt','invalid allowlist — IPv4/IPv6 addresses / CIDR only, comma-separated');return;}
   if(typeof r.enabled==='undefined')throw Error();m.textContent=t('gespeichert ✓','saved ✓');setTimeout(()=>m.textContent='',3000);ecoc=false;load();}
  catch(e){m.textContent=t('Speichern fehlgeschlagen','save failed');}}
 async function ecoPair(){const m=$('ecomsg');m.textContent='…';

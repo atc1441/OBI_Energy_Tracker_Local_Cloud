@@ -12,7 +12,7 @@
 // so the emulation is a re-labelling of existing values, not a conversion with rounding to get wrong.
 #include "ecotracker.h"
 #include "reader.h"
-#include <WiFi.h>
+#include "net.h"
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <esp_mac.h>
@@ -35,10 +35,8 @@ static uint16_t g_ecoStale = 300;         // serve 503 once the reading is older
 // phases, so this is purely how the STREAM sees it; it regulates on the total `power` either way.
 static uint8_t  g_ecoPhase = 0;
 static char     g_ecoSerial[13] = "";     // 12 hex chars, stable across reboots (the app pairs against it)
-// Optional client allowlist for the unauthenticated /v1/json: comma-separated IPv4 addresses and/or CIDR
-// prefixes ("192.168.1.50, 10.0.0.0/8"). Empty = anyone on the LAN (the default -- the endpoint only leaks
-// one meter's W/Wh, and the STREAM's address is usually DHCP-assigned, so a mandatory list would just break
-// installs). Non-matching clients get 403; the STREAM itself is never denied a 404/503 it would otherwise get.
+// Optional client allowlist for the unauthenticated /v1/json (IPv4/IPv6 addresses or CIDR, empty = anyone).
+// Non-matching clients get 403; the STREAM's own 404/503 is preserved.
 static char     g_ecoAllow[128] = "";
 static uint32_t g_denied = 0;             // /v1/json requests refused by the allowlist (surfaced in the UI)
 
@@ -53,7 +51,7 @@ static bool     g_haveLast = false;
 // mDNS bookkeeping — the record has to be republished when the IP changes (DHCP lease, reconnect, the
 // static-IP setting being turned on), otherwise EcoFlow keeps polling an address we no longer hold.
 static bool      g_mdnsUp = false;
-static IPAddress g_mdnsIp;
+static String    g_mdnsKey;
 static uint32_t  g_lastPollMs = 0;   // last GET /v1/json — the UI's proof that the STREAM is actually talking
 static uint32_t  g_pollCount = 0;
 
@@ -131,17 +129,36 @@ static uint32_t ecoPower(const Reader &r) {
 }
 
 // ---------------------------------------------------------------------------- allowlist
-// One entry: "a.b.c.d" or "a.b.c.d/n". Returns false for anything unparseable, so a typo denies rather than
-// silently opens up -- and the settings handler rejects such lists up front so a typo can't be saved.
-static bool parseAllowEntry(const char *e, size_t len, uint32_t &net, uint32_t &mask) {
-  char b[24]; if (len == 0 || len >= sizeof b) return false;
+// Parse one IPv4/IPv6 address or CIDR entry (IPv6 brackets allowed); false denies so typos fail closed.
+static bool parseAllowEntry(const char *e, size_t len, IPAddress &ip, uint8_t &prefix) {
+  char b[64]; if (len == 0 || len >= sizeof b) return false;
   memcpy(b, e, len); b[len] = 0;
-  int bits = 32; char *slash = strchr(b, '/');
-  if (slash) { *slash = 0; char *end; long v = strtol(slash + 1, &end, 10); if (*end || v < 0 || v > 32) return false; bits = (int)v; }
-  IPAddress ip; if (!ip.fromString(b)) return false;
-  net  = (uint32_t)ip;                               // Arduino IPAddress -> uint32 is in NETWORK byte order ...
-  mask = bits == 0 ? 0 : htonl(0xFFFFFFFFu << (32 - bits));   // ... so build the mask the same way
-  net &= mask;
+  int bits = -1; char *slash = strchr(b, '/');
+  if (slash) {
+    if (!slash[1]) return false;
+    *slash = 0;
+    char *end; long v = strtol(slash + 1, &end, 10);
+    if (*end || v < 0 || v > 128) return false;
+    bits = (int)v;
+  }
+  char *s = b; size_t sl = strlen(s);
+  if (sl >= 2 && s[0] == '[' && s[sl - 1] == ']') { s[sl - 1] = 0; s++; }
+  else if (s[0] == '[' || (sl && s[sl - 1] == ']')) return false;   // unmatched bracket
+  char *zone = strchr(s, '%'); if (zone) *zone = 0;                 // ignore link-local zone/scope
+  if (!ip.fromString(s)) return false;
+  int maxBits = ip.type() == IPv6 ? 128 : 32;
+  if (bits < 0) bits = maxBits;
+  else if (bits > maxBits) return false;                            // mixed-family prefix
+  prefix = (uint8_t)bits;
+  return true;
+}
+static bool allowPrefixMatch(const IPAddress &a, const IPAddress &b, uint8_t bits) {
+  int whole = bits / 8, rem = bits % 8;
+  for (int i = 0; i < whole; i++) if (a[i] != b[i]) return false;
+  if (rem) {
+    uint8_t m = (uint8_t)(0xFFu << (8 - rem));
+    if ((a[whole] & m) != (b[whole] & m)) return false;
+  }
   return true;
 }
 // Walks the list. validateOnly: just check the syntax (client ignored). Empty list = everyone allowed.
@@ -151,10 +168,10 @@ static bool allowlistCheck(const char *list, IPAddress client, bool validateOnly
     while (*p == ' ' || *p == ',' || *p == ';') p++;
     if (!*p) break;
     const char *e = p; while (*p && *p != ',' && *p != ';' && *p != ' ') p++;
-    uint32_t net, mask;
-    if (!parseAllowEntry(e, p - e, net, mask)) return false;
+    IPAddress net; uint8_t prefix;
+    if (!parseAllowEntry(e, p - e, net, prefix)) return false;
     anyEntry = true;
-    if (!validateOnly && (((uint32_t)client & mask) == net)) return true;
+    if (!validateOnly && client.type() == net.type() && allowPrefixMatch(net, client, prefix)) return true;
   }
   return validateOnly ? true : !anyEntry;
 }
@@ -264,24 +281,25 @@ static void ecoMdnsStop() {
   g_mdnsUp = false;
   Serial.println("[eco] mDNS record withdrawn");
 }
-static void ecoMdnsStart(IPAddress ip) {
+static void ecoMdnsStart(const String &addr, const String &key) {
   ecoMdnsStop();
   if (!MDNS.begin(ecoHostname())) { Serial.println("[eco] mDNS start FAILED"); return; }
   MDNS.setInstanceName(ecoHostname());
   MDNS.addService("everhome", "tcp", 80);
-  MDNS.addServiceTxt("everhome", "tcp", "ip", ip.toString().c_str());
+  MDNS.addServiceTxt("everhome", "tcp", "ip", addr.c_str());
   MDNS.addServiceTxt("everhome", "tcp", "serial", (const char *)g_ecoSerial);
   MDNS.addServiceTxt("everhome", "tcp", "productid", ECOTRACKER_PRODUCTID);
-  g_mdnsUp = true; g_mdnsIp = ip;
+  g_mdnsUp = true; g_mdnsKey = key;
   Serial.printf("[eco] advertising %s._everhome._tcp on %s:80 (serial %s, mac %s)\n",
-                ecoHostname(), ip.toString().c_str(), g_ecoSerial, ecoMac());
+                ecoHostname(), addr.c_str(), g_ecoSerial, ecoMac());
 }
 
 void eco_service(bool wifiUp) {
   if (!g_ecoOn || !wifiUp) { ecoMdnsStop(); return; }
-  IPAddress ip = WiFi.localIP();
-  if (ip == IPAddress((uint32_t)0)) return;
-  if (!g_mdnsUp || ip != g_mdnsIp) ecoMdnsStart(ip);
+  String addr = net_primary_address();
+  if (!addr.length()) return;
+  String key = net_ipv4() + "|" + net_ipv6_linklocal() + "|" + net_ipv6_global() + "|" + net_ipv6_ula();
+  if (!g_mdnsUp || key != g_mdnsKey) ecoMdnsStart(addr, key);
 }
 
 // ---------------------------------------------------------------------------- POST /api/ecotracker
@@ -326,7 +344,7 @@ void eco_handle_cfg() {
   ecoPrefs.end();
   if (wasOn != g_ecoOn) {
     Serial.printf("[eco] EcoTracker emulation %s\n", g_ecoOn ? "enabled" : "disabled");
-    eco_service(WiFi.status() == WL_CONNECTED);   // publish/withdraw the record immediately, not on the next loop
+    eco_service(net_up());   // publish/withdraw the record immediately, not on the next loop
   }
   g_srv->send(200, "application/json", eco_status_json());
 }

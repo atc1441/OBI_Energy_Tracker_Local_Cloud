@@ -517,7 +517,7 @@ Notes:
 - `GET /v1/json` is served **without login** even when the dashboard has a password — the STREAM's
   microcontroller can't authenticate. It exposes only that one reader's W/Wh readings, and answers 404 while
   the feature is disabled (which is the default). If you want to narrow it anyway, the settings card takes an
-  optional **client allowlist** — comma-separated IPv4 addresses and/or CIDR ranges (e.g. the STREAM's IP);
+  optional **client allowlist** — comma-separated IPv4/IPv6 addresses and/or CIDR ranges (e.g. the STREAM's IP);
   everyone else gets **403**. Give the STREAM a fixed address in your router first, or a DHCP change locks it out.
 - The payload's `powerPhase1..3` fields are what the STREAM shows per phase; the settings card lets you put the
   reading on L1 (default), L2 or L3. The total `power` it regulates on is unchanged either way.
@@ -1135,7 +1135,7 @@ Hinweise:
 - `GET /v1/json` wird auch bei gesetztem Dashboard-Passwort **ohne Login** ausgeliefert — der Mikrocontroller
   des STREAM kann sich nicht anmelden. Sichtbar sind nur die W/Wh-Werte des einen Readers; solange die
   Funktion aus ist (Standard), antwortet der Pfad mit 404. Wer den Zugriff trotzdem einschränken will, kann in
-  der Einstellungs-Karte eine optionale **Client-Allowlist** hinterlegen — IPv4-Adressen und/oder CIDR-Bereiche,
+  der Einstellungs-Karte eine optionale **Client-Allowlist** hinterlegen — IPv4/IPv6-Adressen und/oder CIDR-Bereiche,
   kommagetrennt (z. B. die IP des STREAM); alle anderen erhalten **403**. Dem STREAM vorher im Router eine feste
   Adresse geben, sonst sperrt ihn ein DHCP-Wechsel aus.
 - Die Felder `powerPhase1..3` im Payload sind das, was der STREAM pro Phase anzeigt; in der Einstellungs-Karte
