@@ -5,11 +5,12 @@
 #include "reader.h"
 
 #include <NimBLEDevice.h>
+#include <NimBLEUUID.h>
 #include <Preferences.h>
 #include <WebServer.h>
 #include <esp_bt.h>
 #include <esp_mac.h>
-#include <mbedtls/ccm.h>
+#include <psa/crypto.h>
 
 namespace {
 
@@ -110,14 +111,23 @@ void fail(const char *message) {
 
 bool encrypt(const uint8_t *key, const uint8_t *nonce, const uint8_t *plain,
              size_t size, uint8_t *cipher, uint8_t *tag) {
-  mbedtls_ccm_context ctx;
-  mbedtls_ccm_init(&ctx);
-  int rc = mbedtls_ccm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 128);
-  if (rc == 0)
-    rc = mbedtls_ccm_encrypt_and_tag(&ctx, size, nonce, 13, nullptr, 0,
-                                    plain, cipher, tag, 4);
-  mbedtls_ccm_free(&ctx);
-  return rc == 0;
+  psa_algorithm_t alg = PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM, 4);
+  if (psa_crypto_init() != PSA_SUCCESS) return false;
+  psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+  psa_set_key_bits(&attr, 128);
+  psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT);
+  psa_set_key_algorithm(&attr, alg);
+  mbedtls_svc_key_id_t slot = MBEDTLS_SVC_KEY_ID_INIT;
+  if (psa_import_key(&attr, key, 16, &slot) != PSA_SUCCESS) return false;
+  uint8_t buf[32]; size_t olen = 0;
+  psa_status_t st = psa_aead_encrypt(slot, alg, nonce, 13, nullptr, 0,
+                                     plain, size, buf, sizeof(buf), &olen);
+  psa_destroy_key(slot);
+  if (st != PSA_SUCCESS || olen != size + 4) return false;
+  memcpy(cipher, buf, size);
+  memcpy(tag, buf + size, 4);
+  return true;
 }
 
 bool startBle() {

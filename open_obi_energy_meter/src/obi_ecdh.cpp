@@ -1,49 +1,50 @@
 #include "obi_ecdh.h"
-#include <mbedtls/ecp.h>
-#include <mbedtls/ecdh.h>
-#include <mbedtls/bignum.h>
-#include <esp_system.h>
+#include <psa/crypto.h>
 
-// hardware RNG (esp_fill_random) — fine for an ephemeral ECDH keypair
-static int obi_rng(void *, unsigned char *buf, size_t len) { esp_fill_random(buf, len); return 0; }
+static volatile mbedtls_svc_key_id_t s_key = MBEDTLS_SVC_KEY_ID_INIT;
+static bool s_haveKey = false;
+static bool s_cryptoInit = false;
 
-static mbedtls_ecp_group s_grp;
-static mbedtls_mpi       s_d;     // our private scalar
-static mbedtls_ecp_point s_Q;     // our public point
-static bool              s_init = false;
-
-static void ensure_init() {
-  if (s_init) return;
-  mbedtls_ecp_group_init(&s_grp);
-  mbedtls_mpi_init(&s_d);
-  mbedtls_ecp_point_init(&s_Q);
-  mbedtls_ecp_group_load(&s_grp, MBEDTLS_ECP_DP_SECP256R1);
-  s_init = true;
+static bool ensure_crypto() {
+  if (s_cryptoInit) return true;
+  s_cryptoInit = psa_crypto_init() == PSA_SUCCESS;
+  return s_cryptoInit;
 }
 
 bool obi_ecdh_generate(uint8_t out_pub64[64]) {
-  ensure_init();
-  if (mbedtls_ecp_gen_keypair(&s_grp, &s_d, &s_Q, obi_rng, nullptr) != 0) return false;
+  if (!ensure_crypto()) return false;
+  if (s_haveKey) {
+    psa_destroy_key((mbedtls_svc_key_id_t)s_key);
+    s_key = MBEDTLS_SVC_KEY_ID_INIT;
+    s_haveKey = false;
+  }
+  psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+  psa_set_key_bits(&attr, 256);
+  psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT | PSA_KEY_USAGE_DERIVE);
+  psa_set_key_algorithm(&attr, PSA_ALG_ECDH);
+  mbedtls_svc_key_id_t key = MBEDTLS_SVC_KEY_ID_INIT;
+  if (psa_generate_key(&attr, &key) != PSA_SUCCESS) return false;
   uint8_t buf[65]; size_t olen = 0;
-  if (mbedtls_ecp_point_write_binary(&s_grp, &s_Q, MBEDTLS_ECP_PF_UNCOMPRESSED,
-                                     &olen, buf, sizeof(buf)) != 0) return false;
-  if (olen != 65 || buf[0] != 0x04) return false;     // 0x04 || X(32) || Y(32)
+  if (psa_export_public_key(key, buf, sizeof(buf), &olen) != PSA_SUCCESS) {
+    psa_destroy_key(key);
+    return false;
+  }
+  if (olen != 65 || buf[0] != 0x04) {                 // 0x04 || X(32) || Y(32)
+    psa_destroy_key(key);
+    return false;
+  }
   memcpy(out_pub64, buf + 1, 64);                     // strip the 0x04 prefix -> raw X||Y
+  s_key = key;
+  s_haveKey = true;
   return true;
 }
 
 bool obi_ecdh_compute(const uint8_t peer_pub64[64], uint8_t out_secret32[32]) {
-  ensure_init();
-  mbedtls_ecp_point Qp; mbedtls_ecp_point_init(&Qp);
-  mbedtls_mpi z;        mbedtls_mpi_init(&z);
+  if (!ensure_crypto() || !s_haveKey) return false;
   uint8_t buf[65]; buf[0] = 0x04; memcpy(buf + 1, peer_pub64, 64);
-  bool ok = false;
-  if (mbedtls_ecp_point_read_binary(&s_grp, &Qp, buf, 65) == 0 &&
-      mbedtls_ecdh_compute_shared(&s_grp, &z, &Qp, &s_d, obi_rng, nullptr) == 0 &&
-      mbedtls_mpi_write_binary(&z, out_secret32, 32) == 0) {
-    ok = true;                                         // out_secret32 = shared X (big-endian)
-  }
-  mbedtls_ecp_point_free(&Qp);
-  mbedtls_mpi_free(&z);
-  return ok;
+  size_t olen = 0;
+  psa_status_t st = psa_raw_key_agreement(PSA_ALG_ECDH, (mbedtls_svc_key_id_t)s_key,
+                                          buf, sizeof(buf), out_secret32, 32, &olen);
+  return st == PSA_SUCCESS && olen == 32;             // out_secret32 = shared X (big-endian)
 }

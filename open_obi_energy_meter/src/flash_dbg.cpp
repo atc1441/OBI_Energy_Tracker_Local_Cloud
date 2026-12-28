@@ -2,6 +2,7 @@
 #include "flash_dbg.h"
 #include <Arduino.h>
 #include <esp_flash.h>
+#include <esp_flash_chips/esp_flash_types.h>
 #include <esp_partition.h>
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
@@ -201,7 +202,7 @@ static void dumpFlash(uint32_t addr, uint32_t len) {
   for (uint32_t o = 0; o < len; o += 16) {
     uint32_t n = (len - o < 16) ? (len - o) : 16;
     if (!flash_dbg_read(addr + o, row, n)) { Serial.println("read error"); return; }
-    Serial.printf("%08X  ", addr + o);
+    Serial.printf("%08lX  ", (unsigned long)(addr + o));
     for (uint32_t i = 0; i < 16; i++) {
       if (i < n) Serial.printf("%02X ", row[i]); else Serial.print("   ");
       if (i == 7) Serial.print(' ');
@@ -213,13 +214,13 @@ static void dumpFlash(uint32_t addr, uint32_t len) {
 }
 
 static void printPartitions() {
-  Serial.printf("flash size: %u bytes (%u KB)\n", flash_dbg_size(), flash_dbg_size() / 1024);
+  Serial.printf("flash size: %lu bytes (%lu KB)\n", (unsigned long)flash_dbg_size(), (unsigned long)(flash_dbg_size() / 1024));
   Serial.println("partitions:");
   esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
   for (; it; it = esp_partition_next(it)) {
     const esp_partition_t *p = esp_partition_get(it);
-    Serial.printf("  %-10s type=%u sub=0x%02X  off=0x%06X  size=0x%06X (%uK)\n",
-                  p->label, p->type, p->subtype, p->address, p->size, p->size / 1024);
+    Serial.printf("  %-10s type=%u sub=0x%02X  off=0x%06lX  size=0x%06lX (%luK)\n",
+                  p->label, p->type, p->subtype, (unsigned long)p->address, (unsigned long)p->size, (unsigned long)(p->size / 1024));
   }
   esp_partition_iterator_release(it);
 }
@@ -242,7 +243,7 @@ static void execCmd(char *line) {
     return;
   }
   if (!strcmp(cmd, "info")) { printPartitions(); return; }
-  if (!strcmp(cmd, "size")) { Serial.printf("flash size: %u bytes\n", flash_dbg_size()); return; }
+  if (!strcmp(cmd, "size")) { Serial.printf("flash size: %lu bytes\n", (unsigned long)flash_dbg_size()); return; }
   if (!strcmp(cmd, "efuse")) { flash_dbg_efuse_print(Serial); return; }
   if (!strcmp(cmd, "download")) {
     if (flash_dbg_download_locked()) { Serial.println("ROM download mode is DISABLED by eFuse — cannot enter it"); return; }
@@ -274,7 +275,7 @@ static void execCmd(char *line) {
     if (!a) { Serial.println("usage: er <addr> [len]"); return; }
     uint32_t addr = parseNum(a), len = l ? parseNum(l) : FDBG_SECTOR;
     bool ok = flash_dbg_erase(addr, len);
-    Serial.printf("erase @0x%08X len %u -> %s\n", addr, len, ok ? "ok" : "FAIL");
+    Serial.printf("erase @0x%08lX len %lu -> %s\n", (unsigned long)addr, (unsigned long)len, ok ? "ok" : "FAIL");
     return;
   }
   if (!strcmp(cmd, "wr") || !strcmp(cmd, "patch")) {
@@ -286,14 +287,14 @@ static void execCmd(char *line) {
     int n = parseHex(rest, buf, sizeof buf);
     if (n <= 0) { Serial.println("no hex bytes given"); return; }
     bool ok = flash_dbg_patch(addr, buf, n);
-    Serial.printf("write %d byte(s) @0x%08X -> %s\n", n, addr, ok ? "ok" : "FAIL");
+    Serial.printf("write %d byte(s) @0x%08lX -> %s\n", n, (unsigned long)addr, ok ? "ok" : "FAIL");
     return;
   }
   Serial.printf("unknown cmd '%s' — type 'help'\n", cmd);
 }
 
 void flash_dbg_uart_begin() {
-  Serial.printf("[dbg] UART flash console ready (type 'help'). flash=%u bytes\n", flash_dbg_size());
+  Serial.printf("[dbg] UART flash console ready (type 'help'). flash=%lu bytes\n", (unsigned long)flash_dbg_size());
 }
 
 void flash_dbg_uart_poll() {

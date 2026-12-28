@@ -368,10 +368,12 @@ static void dailySpace(size_t &total, size_t &used);      // fwd: daily-summary 
 // unresponsive, and it repeats on every retry until the config is fixed. 5 s is generous for a real broker
 // on the LAN/internet and turns a 2-minute freeze into a brief, tolerable one.
 static void applyMqttClient() {
-  netTls.setTimeout(5);            // TCP connect budget for the TLS socket
-  netTls.setHandshakeTimeout(5);   // TLS handshake budget (library default: 120 s)
-  net.setTimeout(5);               // TCP connect budget for the plain socket
-  mqtt.setSocketTimeout(5);        // PubSubClient's own read timeout while waiting for CONNACK etc. (default: 15 s)
+  netTls.setConnectionTimeout(5000);   // TCP connect/socket budget for the TLS client
+  netTls.setTimeout(5000);
+  netTls.setHandshakeTimeout(5);       // TLS handshake budget (library default: 120 s)
+  net.setConnectionTimeout(5000);      // TCP connect/socket budget for the plain client
+  net.setTimeout(5000);
+  mqtt.setSocketTimeout(5);            // PubSubClient's own read timeout while waiting for CONNACK etc. (default: 15 s)
   if (g_mqttTls) {
     if (g_mqttCa.length()) netTls.setCACert(g_mqttCa.c_str());
     else                   netTls.setInsecure();     // encrypt only, don't validate the cert chain
@@ -1891,8 +1893,8 @@ static uint32_t appImageSize(const esp_partition_t *p) {
 static void handleFlashMapJson() {
   const esp_partition_t *running  = esp_ota_get_running_partition();
   const esp_partition_t *inactive = esp_ota_get_next_update_partition(NULL);
-  uint32_t histAddr = 0, histSize = 0;
 #ifdef OBI_OTA_HIST_SUPPORTED
+  uint32_t histAddr = 0, histSize = 0;
   otaHist_regionInfo(histAddr, histSize);
 #endif
   size_t histTotal = 0, histUsed = 0; historySpace(histTotal, histUsed);

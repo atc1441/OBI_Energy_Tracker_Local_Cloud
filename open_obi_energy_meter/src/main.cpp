@@ -393,7 +393,9 @@ int gw_radio_log(char dir, const uint8_t h[3], int cmd, int len, int rssi, int s
                  const uint8_t *raw, int rawLen) {
   int idx = g_rlHead;
   Rlog &e = g_rl[idx];
-  e.seq = ++g_rlSeq; e.ms = millis(); e.dir = dir;
+  uint32_t seq = g_rlSeq + 1;
+  g_rlSeq = seq;
+  e.seq = seq; e.ms = millis(); e.dir = dir;
   if (h) memcpy(e.h, h, 3); else { e.h[0] = e.h[1] = e.h[2] = 0; }
   e.cmd = (int16_t)cmd; e.len = (int16_t)len; e.rssi = (int16_t)rssi; e.snr = (int16_t)snr;
   strncpy(e.note, note ? note : "", sizeof e.note - 1); e.note[sizeof e.note - 1] = 0;
@@ -818,7 +820,7 @@ bool gw_ota_begin(const uint8_t handle[3], uint32_t total, uint8_t version) {
   g_otaSize = total; g_otaGot = 0; g_otaServed = 0; g_otaPulled = false;
   g_otaPos = 0; g_otaPass = 0;
   memcpy(g_otaTarget, handle, 3); g_otaVersion = version ? version : 1; g_otaActive = false;
-  Serial.printf("[ota] begin %u B -> %02X%02X%02X ver %u\n", total, handle[0], handle[1], handle[2], g_otaVersion);
+  Serial.printf("[ota] begin %lu B -> %02X%02X%02X ver %u\n", (unsigned long)total, handle[0], handle[1], handle[2], g_otaVersion);
   return true;
 }
 void gw_ota_write(const uint8_t *data, uint32_t len) {
@@ -837,7 +839,7 @@ void gw_ota_write(const uint8_t *data, uint32_t len) {
 static const uint32_t OTA_SF9_GRACE_MS = 45000;
 
 bool gw_ota_arm() {
-  if (!g_ota || g_otaGot != g_otaSize) { Serial.printf("[ota] arm fail %u/%u\n", g_otaGot, g_otaSize); return false; }
+  if (!g_ota || g_otaGot != g_otaSize) { Serial.printf("[ota] arm fail %lu/%lu\n", (unsigned long)g_otaGot, (unsigned long)g_otaSize); return false; }
   g_otaActive = true;
   g_otaArmedMs = millis();
   g_otaSfHoldMs = 0;
@@ -883,7 +885,7 @@ static void serveOtaRequest(const uint8_t handle[3], const uint8_t *req, size_t 
     m[11] = hc & 0xFF; m[12] = hc >> 8;
     uint8_t f[24]; size_t n = obi_build_frame(f, handle, 34, m, sizeof(m));
     txFrame(f, n, "ota-meta");
-    Serial.printf("[ota] meta -> size %u ver %u\n", g_otaSize, g_otaVersion);
+    Serial.printf("[ota] meta -> size %lu ver %u\n", (unsigned long)g_otaSize, g_otaVersion);
   } else {                                             // 64-byte block
     uint8_t b[72] = {0};
     b[0] = type; b[1] = ob[0]; b[2] = ob[1]; b[3] = ob[2]; b[4] = ob[3]; b[5] = g_otaVersion;
@@ -929,7 +931,7 @@ static void serveOtaLegacy(const uint8_t handle[3], uint8_t reqCmd, const uint8_
     m[10] = c & 0xFF; m[11] = c >> 8;
     uint8_t f[24]; size_t n = obi_build_frame(f, handle, rc, m, sizeof(m));
     txFrame(f, n, "ota-meta");
-    Serial.printf("[ota%u] meta size %u ver %u crc %04x\n", reqCmd, g_otaSize, g_otaVersion, c);
+    Serial.printf("[ota%u] meta size %lu ver %u crc %04x\n", reqCmd, (unsigned long)g_otaSize, g_otaVersion, c);
   } else {
     uint32_t avail = pos < g_otaSize ? (g_otaSize - pos < 64 ? g_otaSize - pos : 64) : 0;
     uint8_t b[71] = {0}; size_t blen;
@@ -950,7 +952,7 @@ static void serveOtaLegacy(const uint8_t handle[3], uint8_t reqCmd, const uint8_
     char note[24]; snprintf(note, sizeof note, "b@%u %uus", (unsigned)pos, (unsigned)lat);
     txFrame(f, n, note);
     otaTrackBlock(pos);
-    Serial.printf("[ota%u] @%u  %u/%u\n", reqCmd, pos, g_otaServed, g_otaSize);
+    Serial.printf("[ota%u] @%lu  %lu/%lu\n", reqCmd, (unsigned long)pos, (unsigned long)g_otaServed, (unsigned long)g_otaSize);
   }
 }
 
@@ -1178,12 +1180,12 @@ static void handleRx() {
       storeAnnounce(r, cmd, d + 4, len - 4);                 // legacy announce carries the UUID too
       Serial.printf("  %02X%02X%02X announce(17)%s\n", handle[0], handle[1], handle[2],
                     acceptReader(r) ? " -> cmd49" : " (unassigned — greyed, not bound)");
-      if (r->assigned) sendActivateOld(r); break;
+      if (r->assigned) { sendActivateOld(r); } break;
     }
     case 18: {                                              // legacy reconnect -> cmd 50
       Reader *r = addReader(handle); if (!r) break; r->lastRssi = rssi; r->lastSnr = snr;
       Serial.printf("  %02X%02X%02X reconnect(18)\n", handle[0], handle[1], handle[2]);
-      if (acceptReader(r)) sendReconnectAck(r, rssi); break;
+      if (acceptReader(r)) { sendReconnectAck(r, rssi); } break;
     }
     case 35: {                                              // 1.2.x DevicesScan announce -> cmd 36 + bind
       Reader *r = addReader(handle); if (!r) break; r->lastRssi = rssi; r->lastSnr = snr;
@@ -1195,7 +1197,7 @@ static void handleRx() {
     case 58: {                                              // 1.2.x reconnect -> bind
       Reader *r = addReader(handle); if (!r) break; r->lastRssi = rssi; r->lastSnr = snr;
       Serial.printf("  %02X%02X%02X reconnect(58)\n", handle[0], handle[1], handle[2]);
-      if (acceptReader(r)) sendBind(r); break;
+      if (acceptReader(r)) { sendBind(r); } break;
     }
     case OBI_CMD_ECDH: {                                    // reader's 64-byte pubkey (XOR-decoded in d[])
       Reader *r = addReader(handle);
