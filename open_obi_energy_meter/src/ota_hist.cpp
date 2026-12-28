@@ -297,7 +297,7 @@ static void snapshotBulkIntoTail() {
 // 64 KB erase into that same region via the pre-existing, unrelated /api/flash/erase debug endpoint
 // (esp_flash_erase_region(), no LittleFS or ota_hist code involved at all). Not a bug in the chunking --
 // general ESP-IDF docs say self-partition writes past the loaded image are fine, but this board's custom
-// DIO-forced flash wiring (see flash_dbg.cpp) evidently doesn't tolerate it regardless.
+// 2-line DIO flash wiring evidently doesn't tolerate it regardless.
 //
 // TAIL's fixed reserve is comfortably past any realistic firmware size, so Update.write() (verified
 // against Updater.cpp: never erases/writes past the real image length) never reaches it -- whatever is

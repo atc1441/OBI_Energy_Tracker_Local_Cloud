@@ -2,48 +2,14 @@
 #include "flash_dbg.h"
 #include <Arduino.h>
 #include <esp_flash.h>
-#include <esp_flash_chips/esp_flash_types.h>
 #include <esp_partition.h>
 #include <esp_efuse.h>
 #include <esp_efuse_table.h>
 #include <MD5Builder.h>
 #include <soc/rtc_cntl_reg.h>
-#include <nvs_flash.h>
 #include <ctype.h>
 
 #define FDBG_SECTOR 4096u
-
-#ifdef OBI_FLASH_FORCE_DIO
-// The OBI board's flash is wired 2-line (DIO), but the Arduino C3 libs are built QIO. If the first NVS
-// read happens in QIO mode (Arduino's nvs_flash_init, during initArduino) it sees garbage, decides the
-// partition is corrupt and REFORMATS it — so settings/bindings written in DIO never survive a reboot.
-// Fix at the earliest possible point: a global constructor runs before app_main()/initArduino(), so the
-// esp_flash driver is already DIO before anything reads NVS. esp_flash_default_chip is set up in
-// esp_startup (before C++ ctors) and the FreeRTOS scheduler is up, so this is safe here.
-struct ObiDioForcer {
-  ObiDioForcer() {
-    if (esp_flash_default_chip) {
-      esp_flash_default_chip->read_mode = SPI_FLASH_DIO;
-      esp_flash_init(esp_flash_default_chip);
-    }
-  }
-};
-static ObiDioForcer g_obiDioForcer;
-#endif
-
-void flash_dbg_force_dio() {
-#ifdef OBI_FLASH_FORCE_DIO
-  if (!esp_flash_default_chip) return;
-  esp_flash_default_chip->read_mode = SPI_FLASH_DIO;      // 2-data-line reads (matches the OBI board wiring)
-  esp_err_t e = esp_flash_init(esp_flash_default_chip);   // reconfigure the driver with the new read mode
-  Serial.printf("[dbg] forced flash read-mode DIO (esp_flash_init=%d)\n", e);
-  // The early boot NVS init read the partition in QIO (garbage); rebuild it now that reads are correct.
-  nvs_flash_deinit();
-  esp_err_t n = nvs_flash_init();
-  if (n == ESP_ERR_NVS_NO_FREE_PAGES || n == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); n = nvs_flash_init(); }
-  Serial.printf("[dbg] NVS re-init after DIO fix=%d\n", n);
-#endif
-}
 
 uint32_t flash_dbg_size() {
   uint32_t sz = 0;

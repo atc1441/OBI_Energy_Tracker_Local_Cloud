@@ -1606,7 +1606,6 @@ void setup() {
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 3000) {}
   delay(200);
-  flash_dbg_force_dio();   // OBI board: switch esp_flash to DIO before anything reads flash/NVS/OTA
   led_setup(); led_set(LED_BOOT);   // status LED (boards with PIN_STATUS_LED, e.g. OBI gateway GPIO0)
 
   // LoRa spreading factor: NVS-persisted, default SF7 (stock). Read directly here (own short-lived

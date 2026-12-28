@@ -11,12 +11,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// Force the runtime esp_flash driver to DIO reads. The stock Arduino C3 libs are built QIO
-// (CONFIG_ESPTOOLPY_FLASHMODE_QIO=y), but the OBI gateway's flash is wired for 2 data lines only, so QIO
-// reads return garbage (breaks NVS, OTA verify, and flash-debug reads). Call FIRST in setup(). No-op
-// unless OBI_FLASH_FORCE_DIO is defined (the obi_gateway_c3 env). See flash_dbg.cpp.
-void flash_dbg_force_dio();
-
 uint32_t flash_dbg_size();                                                  // total chip size in bytes
 bool     flash_dbg_read (uint32_t addr, uint8_t *buf, size_t len);          // raw read (any offset)
 bool     flash_dbg_write(uint32_t addr, const uint8_t *buf, size_t len);    // raw write (region must be pre-erased)

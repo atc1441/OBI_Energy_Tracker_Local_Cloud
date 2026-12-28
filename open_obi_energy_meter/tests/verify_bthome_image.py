@@ -11,6 +11,14 @@ def check_image(build):
     partitions = (build / "partitions.bin").read_bytes()
     if len(image) < 24 or image[0] != 0xE9 or struct.unpack_from("<H", image, 12)[0] != 5:
         raise ValueError("Expected an ESP32-C3 application image")
+    if image[2] != 2:  # SPI flash mode: 2 = DIO, required by the OBI board's 2-line flash wiring
+        raise ValueError(f"Expected DIO flash mode for the OBI C3 image, got {image[2]}")
+    map_file = build / "firmware.map"
+    if not map_file.exists():
+        raise ValueError("Expected firmware.map to verify the linked flash library")
+    map_text = map_file.read_text(errors="ignore")
+    if "qio_qspi/libspi_flash.a" in map_text or "dio_qspi/libspi_flash.a" not in map_text:
+        raise ValueError("Expected dio_qspi/libspi_flash.a for the OBI C3 DIO flash wiring")
     sizes = []
     for offset in range(0, len(partitions) - 31, 32):
         magic, kind, subtype, address, size, label, flags = struct.unpack_from(
