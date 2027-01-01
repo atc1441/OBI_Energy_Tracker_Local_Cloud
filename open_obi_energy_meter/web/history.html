@@ -120,9 +120,9 @@ const T={
   cDayExp:'Einspeisung pro Tag',capDayExp:'kWh/Tag per Solar ins Netz eingespeist — aus den Änderungen des Export-Zählerstands.',
   cMonth:'Verbrauch pro Monat',capMonth:'kWh/Monat aus den Änderungen des Zählerstands — Summe der Tageswerte je Kalendermonat.',
   cMonthExp:'Einspeisung pro Monat',capMonthExp:'kWh/Monat per Solar ins Netz eingespeist — Summe der Tageswerte je Kalendermonat.',
-  cMonthTbl:'Monats-Tabelle',capMonthTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Monat.',thMonth:'Monat',
+  cMonthTbl:'Monats-Tabelle',capMonthTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Monat, dazu der Zählerstand am Monatsende — also am letzten erfassten Tag des Monats.',thMonth:'Monat',
   cYear:'Verbrauch pro Jahr',capYear:'kWh/Jahr aus den Änderungen des Zählerstands — Summe der Tageswerte je Kalenderjahr.',
-  cYearTbl:'Jahres-Tabelle',capYearTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Jahr.',thYear:'Jahr',
+  cYearTbl:'Jahres-Tabelle',capYearTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Jahr, dazu der Zählerstand am Jahresende — also am letzten erfassten Tag des Jahres.',thYear:'Jahr',
   cImp:'Zählerstand-Verlauf · Import (Bezug)',capImp:'Kumuliert aus dem Netz bezogener Strom (kWh) — der Hauptwert.',
   cExp:'Zählerstand-Verlauf · Export (Solar-Einspeisung)',capExp:'Kumuliert per Solar ins Netz eingespeister Strom (kWh) — eigene Skala.',
   cBatt:'Batterie (V)',capBatt:'Batteriespannung des Readers über die Zeit — aus den Rohdaten, aufgezeichnet nur wenn sich der Wert ändert. Der Verlauf zeigt, wie schnell die Batterie fällt und wann ein Wechsel ansteht. Ältere Messpunkte (vor dieser Firmware) enthalten keinen Batteriewert.',legBatt:'Batterie V',
@@ -130,6 +130,8 @@ const T={
   legPow:'Leistung (Zähler)',legCalc:'Leistung berechnet (Import/Export)',
   cTbl:'Tages-Tabelle',capTbl:'Verbrauch (Import), Kosten, Einspeisung (Export) und Erlös je Tag.',
   thDay:'Tag',thCons:'Verbrauch kWh',thCost:'Kosten €',thExp:'Export kWh',thEarn:'Erlös €',
+  thEndImp:'Zählerstand Import kWh',thEndExp:'Zählerstand Export kWh',
+  noteRunning:'* laufender Zeitraum — letzter bekannter Zählerstand, noch kein Endstand.',
   cHour:'Stundenwerte',capHour:'Verbrauch und Einspeisung je Stunde — die kWh-Menge in der jeweiligen Stunde aus den Zählerstand-Änderungen.',thHour:'Stunde',
   cWatt:'Messwerte (Watt-Tabelle)',capWatt:'Rohwerte je Messpunkt. „Leistung W" kommt direkt vom Zähler und fehlt manchmal oder ist bei manchen Zählern im negativen Bereich fehlerhaft; „Ø Leistung W (berechnet)" ist stattdessen aus der Änderung von Import/Export zwischen zwei Messpunkten berechnet und damit zuverlässiger.',
   rangeTip:'Zeitraum für Diagramme & Watt-Tabelle (max. 24 Std.)',
@@ -162,9 +164,9 @@ const T={
   cDayExp:'Feed-in per day',capDayExp:'kWh/day fed into the grid (solar) — from the export-counter changes.',
   cMonth:'Consumption per month',capMonth:'kWh/month from the meter-counter changes — sum of the daily values per calendar month.',
   cMonthExp:'Feed-in per month',capMonthExp:'kWh/month fed into the grid (solar) — sum of the daily values per calendar month.',
-  cMonthTbl:'Monthly table',capMonthTbl:'Consumption (import), cost, feed-in (export) and earnings per month.',thMonth:'Month',
+  cMonthTbl:'Monthly table',capMonthTbl:'Consumption (import), cost, feed-in (export) and earnings per month, plus the meter reading at the end of the month — that is, on its last logged day.',thMonth:'Month',
   cYear:'Consumption per year',capYear:'kWh/year from the meter-counter changes — sum of the daily values per calendar year.',
-  cYearTbl:'Yearly table',capYearTbl:'Consumption (import), cost, feed-in (export) and earnings per year.',thYear:'Year',
+  cYearTbl:'Yearly table',capYearTbl:'Consumption (import), cost, feed-in (export) and earnings per year, plus the meter reading at the end of the year — that is, on its last logged day.',thYear:'Year',
   cImp:'Meter reading history · Import (consumption)',capImp:'Cumulative energy drawn from the grid (kWh) — the main value.',
   cExp:'Meter reading history · Export (solar feed-in)',capExp:'Cumulative solar energy fed into the grid (kWh) — own scale.',
   cBatt:'Battery (V)',capBatt:'The reader\'s battery voltage over time -- from the raw samples, recorded only when the value changes. The curve shows how fast it is dropping and when a change is due. Samples taken before this firmware carry no battery value.',legBatt:'Battery V',
@@ -172,6 +174,8 @@ const T={
   legPow:'Power (meter)',legCalc:'Power calculated (import/export)',
   cTbl:'Daily table',capTbl:'Consumption (import), cost, feed-in (export) and earnings per day.',
   thDay:'Day',thCons:'Consumption kWh',thCost:'Cost €',thExp:'Export kWh',thEarn:'Earnings €',
+  thEndImp:'Meter reading import kWh',thEndExp:'Meter reading export kWh',
+  noteRunning:'* current period — latest known meter reading, not an end-of-period value yet.',
   cHour:'Hourly values',capHour:'Consumption and feed-in per hour — the kWh amount within each hour from the meter-counter changes.',thHour:'Hour',
   cWatt:'Measurements (Watt table)',capWatt:'Raw values per sample. "Power W" comes directly from the meter and is sometimes missing or wrong in the negative range on some meters; "Avg power W (calc)" is instead computed from the import/export change between two samples and is therefore more reliable.',
   rangeTip:'Time range for charts & Watt table (max 24 h)',
@@ -414,13 +418,15 @@ async function load(silent){
  const htPrice=(h.ht_price!=null?h.ht_price:price),hteur=htPrice/100;
  const ntPrice=(h.nt_price!=null?h.nt_price:price),nteur=ntPrice/100;
  // per-day consumption from the kWh-counter deltas (import can only rise), plus each day's cost -- blended
- // HT/ST/NT, or day/night, or the plain flat-rate calc, whichever tariff is active.
+ // HT/ST/NT, or day/night, or the plain flat-rate calc, whichever tariff is active. Each row also keeps
+ // cimp/cexp -- that day's CLOSING counter reading, i.e. the meter reading itself rather than the
+ // delta. Grouped by month/year below, the last day's reading IS the month-end / year-end reading.
  let cons=[];
  for(let i=1;i<days.length;i++){let di=(days[i].imp-days[i-1].imp)/1000,de=(days[i].exp-days[i-1].exp)/1000;
   di=di<0?0:di; de=de<0?0:de;
   let cost=tariffMode===2?(days[i].htWh||0)/1000*hteur+(days[i].stWh||0)/1000*eur+(days[i].ntWh||0)/1000*nteur
            :nightOn?(days[i].dayWh||0)/1000*eur+(days[i].nightWh||0)/1000*neur:di*eur;
-  cons.push({ep:days[i].ep,imp:di,exp:de,cost});}
+  cons.push({ep:days[i].ep,imp:di,exp:de,cost,cimp:days[i].imp,cexp:days[i].exp});}
  let html='';
  if(!h.tvalid)html+='<div class=warn>'+t('ntp')+'</div>';
  if(!S.length&&!days.length){
@@ -468,7 +474,7 @@ async function load(silent){
  const yr=ep=>D(ep).getFullYear();
  function bucketBy(keyFn){
   let map=new Map();
-  cons.forEach(c=>{const k=keyFn(c.ep);let b=map.get(k);if(!b){b={ep:c.ep,imp:0,exp:0,cost:0};map.set(k,b);}b.imp+=c.imp;b.exp+=c.exp;b.cost+=c.cost;b.ep=c.ep;});
+  cons.forEach(c=>{const k=keyFn(c.ep);let b=map.get(k);if(!b){b={ep:c.ep,imp:0,exp:0,cost:0,cimp:null,cexp:null};map.set(k,b);}b.imp+=c.imp;b.exp+=c.exp;b.cost+=c.cost;b.ep=c.ep;b.cimp=c.cimp;b.cexp=c.cexp;});
   return [...map.values()];
  }
  // months capped to the most recent 36 (3 years) so the chart/table stay legible on a device with many
@@ -476,9 +482,12 @@ async function load(silent){
  function periodTable(rows,labelFn,titleKey,capKey,thKey){
   if(!rows.length)return '';
   const showImp=anyImp,showCost=anyImp&&eur>0,showExp=anyExp,showEarn=anyExp&&eeur>0;
-  let head='<th>'+t(thKey)+'</th>'+(showImp?'<th>'+t('thCons')+'</th>':'')+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'');
-  let trows=rows.slice().reverse().map(r=>'<tr><td>'+labelFn(r.ep)+'</td>'+(showImp?'<td class="mono pos">'+nf(r.imp,2)+'</td>':'')+(showCost?'<td class="mono euro">'+nf(r.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(r.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(r.exp*eeur,2)+' €</td>':'')+'</tr>').join('');
-  return '<div class=card><h2>'+t(titleKey)+'</h2><p class=cap>'+t(capKey)+'</p><div class=twrap><table><thead><tr>'+head+'</tr></thead><tbody>'+trows+'</tbody></table></div></div>';
+  // The newest bucket is the period we are still inside: its closing counter is only the latest known
+  // reading, not a month/year end, and says so rather than quietly passing for one.
+  const running=labelFn(rows[rows.length-1].ep)===labelFn(rNowEp);
+  let head='<th>'+t(thKey)+'</th>'+(showImp?'<th>'+t('thCons')+'</th>':'')+(showCost?'<th>'+t('thCost')+'</th>':'')+(showExp?'<th>'+t('thExp')+'</th>':'')+(showEarn?'<th>'+t('thEarn')+'</th>':'')+(showImp?'<th>'+t('thEndImp')+'</th>':'')+(showExp?'<th>'+t('thEndExp')+'</th>':'');
+  let trows=rows.slice().reverse().map((r,i)=>'<tr><td>'+labelFn(r.ep)+(running&&i===0?' *':'')+'</td>'+(showImp?'<td class="mono pos">'+nf(r.imp,2)+'</td>':'')+(showCost?'<td class="mono euro">'+nf(r.cost,2)+' €</td>':'')+(showExp?'<td class="mono neg">'+nf(r.exp,2)+'</td>':'')+(showEarn?'<td class="mono euro">'+nf(r.exp*eeur,2)+' €</td>':'')+(showImp?'<td class=mono>'+(r.cimp==null?'—':nf(r.cimp/1000,3))+'</td>':'')+(showExp?'<td class=mono>'+(r.cexp==null?'—':nf(r.cexp/1000,3))+'</td>':'')+'</tr>').join('');
+  return '<div class=card><h2>'+t(titleKey)+'</h2><p class=cap>'+t(capKey)+(running?' '+t('noteRunning'):'')+'</p><div class=twrap><table><thead><tr>'+head+'</tr></thead><tbody>'+trows+'</tbody></table></div></div>';
  }
  // field: 'imp' or 'exp' -- price: the matching €/kWh rate (eur for import, eeur for export) so the value
  // label under each bar shows cost/earnings just like the day chart's does. costField: for 'imp', the

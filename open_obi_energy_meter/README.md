@@ -283,6 +283,12 @@ purely from the import/export counter deltas — useful when a meter's own Watt 
   stays on the 128 KB partition until either `/debug` → **Release the slot for history** or the first
   self-update overwrites that image anyway ([#100](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/100)). Whatever was already logged moves across at the
   switch.
+- **Monthly and yearly tables** sit above the daily charts: consumption, cost, feed-in and earnings per
+  calendar month and year, and each row ends with the **meter reading at the close of that period**
+  ([#148](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/148)) — the number you write down for the utility, not a
+  delta. Both are grouped from the same daily rollup the day charts use, so nothing extra is written
+  to flash and they reach exactly as far back as that rollup still does. The period you are currently
+  in is marked `*`: its reading is the latest one so far, not a month/year end.
 - Export **CSV** any time — raw samples or daily values — via the ⬇ buttons on `/history`.
 - A reader that's gone out of range (or been removed) still keeps its history reachable and deletable: the
   reader picker also lists "offline" ids that only exist in stored history, not the live radio list.
@@ -891,6 +897,13 @@ Vorzeichenerweiterung bei negativer Leistung, die manche DWSB20-2TH-Einheiten be
   Firmware-Image, das sie nicht selbst geschrieben hat, unangetastet und bleibt bei der 128-KB-Partition,
   bis entweder `/debug` → **Slot für die History freigeben** gedrückt wird oder das erste Self-Update dieses
   Image ohnehin überschreibt ([#100](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/100)). Was bis dahin geloggt wurde, zieht beim Umschalten mit.
+- **Monats- und Jahres-Tabelle** stehen über den Tages-Diagrammen: Verbrauch, Kosten, Einspeisung und
+  Erlös je Kalendermonat und -jahr, und jede Zeile endet mit dem **Zählerstand zum Ende des jeweiligen
+  Zeitraums** ([#148](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/148)) — also der Wert, den man dem
+  Versorger meldet, keine Differenz. Beide werden aus derselben Tages-Zusammenfassung gruppiert, aus
+  der auch die Tages-Diagramme kommen: es wird nichts zusätzlich in den Flash geschrieben, und sie
+  reichen genau so weit zurück wie diese. Der gerade laufende Zeitraum ist mit `*` markiert — sein
+  Stand ist der bisher letzte, noch kein Monats- bzw. Jahresende.
 - Jederzeit als **CSV** exportierbar — Rohdaten oder Tageswerte — über die ⬇-Buttons auf `/history`.
 - Ein Reader, der außer Reichweite geraten ist (oder entfernt wurde), bleibt trotzdem erreich- und löschbar:
   die Reader-Auswahl listet auch „offline"-IDs, die nur noch in der gespeicherten Historie existieren, nicht
