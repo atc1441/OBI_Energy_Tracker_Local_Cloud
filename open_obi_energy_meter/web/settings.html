@@ -45,6 +45,11 @@ button:disabled{opacity:.5;cursor:default}
   <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
    <input type=checkbox id=aplim style="width:auto;margin:0"><span id=laplim>Hotspot nur 10 min nach Start oder Tastendruck</span></label>
   <div class=row><button type=button onclick=saveApLimit()><span id=baplsave>Speichern</span></button><span class=msg id=aplmsg></span></div>
+  <hr>
+  <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+   <input type=checkbox id=wifips style="width:auto;margin:0"><span id=lwifips>WLAN-Stromsparmodus</span></label>
+  <div class=cap id=cwifips></div>
+  <div class=row><button type=button onclick=saveWifiPs()><span id=bwifips>Speichern</span></button><span class=msg id=wpsmsg></span></div>
  </div>
 
  <div class=card>
@@ -73,6 +78,9 @@ button:disabled{opacity:.5;cursor:default}
    <div><label id=lpass>Passwort</label><input id=mpw type=password placeholder=•••• maxlength=127></div>
   </div>
   <label id=ltopic>Basis-Topic</label><input id=mt placeholder=obi/gateway maxlength=47>
+  <label id=lka style="margin-top:12px">Keepalive (s)</label>
+  <input id=mka type=number min=5 max=300 placeholder=15>
+  <div class=cap id=cka></div>
   <label id=lfmt style="margin-top:12px">Format der Messwerte</label>
   <select id=mfmt><option value=0>JSON</option><option value=1>Einzel-Topics</option><option value=2>JSON + Einzel-Topics</option></select>
   <div class=cap id=cfmt></div>
@@ -289,6 +297,13 @@ $('lman').textContent=t('…oder SSID eingeben','…or type SSID');$('lwpass').t
 $('bconn').textContent=t('Verbinden & speichern','Connect & save');$('bportal').textContent=t('Setup-Portal (AP)','Setup portal (AP)');
 $('lappass').textContent=t('Hotspot-Passwort (leer = offen)','Hotspot password (blank = open)');$('bapsave').textContent=t('Speichern','Save');
 $('laplim').textContent=t('Hotspot nur 10 min nach Start oder Tastendruck','Hotspot only 10 min after boot or button tap');$('baplsave').textContent=t('Speichern','Save');
+$('lwifips').textContent=t('WLAN-Stromsparmodus (Modem Sleep)','WiFi power save (modem sleep)');$('bwifips').textContent=t('Speichern','Save');
+$('cwifips').textContent=t('An (Standard): der Empfänger wacht nur zu den DTIM-Beacons des Access Points auf — ein paar zehn Millisekunden mehr Latenz je Paket und weniger Stromverbrauch. '
+  +'Aus: der Empfänger bleibt dauerhaft an. Hilft gegen Access Points, bei denen die Verbindung sonst immer wieder abreißt (z. B. MQTT-Verbindung bricht mehrmals täglich weg), kostet dafür etwas mehr Strom und Wärme — das Gateway hängt am Netz, also keine Akkufrage. '
+  +'Während BTHome sendet, teilen sich WLAN und Bluetooth eine Antenne: „Aus“ wirkt dann nur teilweise.',
+  'On (default): the receiver only wakes for the access point’s DTIM beacons — a few tens of milliseconds more latency per packet, and less current. '
+  +'Off: the receiver stays awake permanently. This is the one to try against an access point that keeps dropping the link (an MQTT connection that dies several times a day, say); it costs a little more current and heat — the gateway is mains powered, so this is not a battery question. '
+  +'While BTHome is advertising, WiFi and Bluetooth share one antenna, so "off" is then only partly effective.');
 $('hstip').textContent=t('Statische IP','Static IP');$('lstipon').textContent=t('Statische IP statt DHCP verwenden','Use a static IP instead of DHCP');
 $('lstipip').textContent=t('IP-Adresse','IP address');$('lstipsn').textContent=t('Subnetzmaske','Subnet mask');$('lstipgw').textContent=t('Gateway','Gateway');
 $('lstipd1').textContent=t('DNS 1','DNS 1');$('lstipd2').textContent=t('DNS 2 (optional)','DNS 2 (optional)');$('bstip').textContent=t('Speichern','Save');
@@ -370,6 +385,11 @@ $('cfmt').textContent=t('JSON: ein Dokument je Reader auf ‹base›/‹id› �
   +'Individual topics: every measurement gets its own topic (‹base›/‹id›/power and so on) carrying a plain number, for ioBroker, InfluxDB or Grafana. '
   +'Values the gateway does not have are left out rather than sent as 0.');
 $('lhadisc').textContent=t('Home-Assistant-Discovery','Home Assistant discovery');
+$('lka').textContent=t('Keepalive (Sekunden)','Keepalive (seconds)');
+$('cka').textContent=t('Wie lange die Verbindung still sein darf. Das Gateway sendet alle n Sekunden ein Ping, der Broker wirft den Client nach dem 1,5-Fachen raus — bei 15 s (Standard) reicht also ein einziges verlorenes Ping. '
+  +'Höhere Werte (z. B. 60) überstehen kurze Aussetzer, melden eine wirklich tote Verbindung aber später. Gilt ab der nächsten Verbindung.',
+  'How long the link may stay quiet. The gateway pings every n seconds and the broker drops the client after 1.5x that — at 15 s (the default) a single lost ping is enough. '
+  +'Higher values (60, say) ride out short stalls but notice a genuinely dead link later. Applies from the next connect.');
 $('chadisc').textContent=t('Meldet die Entities automatisch an Home Assistant an. Beim Abschalten werden die bereits angelegten Entities wieder entfernt. '
   +'Mit „Einzel-Topics" ist Discovery wirkungslos (sie zeigt auf das JSON-Topic) und wird daher übersprungen.',
   'Announces the entities to Home Assistant automatically. Switching it off removes the entities it created. '
@@ -387,9 +407,9 @@ async function load(){try{
   // take the real buffer sizes from the firmware so the input limits can't drift away from it
   if(q.max){mqMax=q.max;$('mh').maxLength=q.max.host;$('mu').maxLength=q.max.user;$('mpw').maxLength=q.max.pass;$('mt').maxLength=q.max.topic;}
   if(!cfg){cfg=true;$('histstore').value=String((s.hist_fs&&s.hist_fs.mode)||0);$('mh').value=q.host||'';$('mp').value=q.port||1883;$('mu').value=q.user||'';$('mt').value=q.topic||'';
-   $('mfmt').value=String(q.fmt||0);$('mhadisc').checked=q.ha_disc!==false;
+   $('mfmt').value=String(q.fmt||0);$('mhadisc').checked=q.ha_disc!==false;$('mka').value=q.keepalive||15;
    $('mtls').checked=!!q.tls;if(q.ca_set)$('mca').placeholder=t('Zertifikat gespeichert — leer lassen zum Beibehalten','certificate saved — leave blank to keep');
-   $('au').value=(s.auth&&s.auth.user)||'';$('night').checked=!!s.night_mode;$('aplim').checked=!!(s.ap&&s.ap.limit);$('numfmt').value=s.num_fmt||0;
+   $('au').value=(s.auth&&s.auth.user)||'';$('night').checked=!!s.night_mode;$('aplim').checked=!!(s.ap&&s.ap.limit);$('wifips').checked=s.wifi_ps!==false;$('numfmt').value=s.num_fmt||0;
    $('gwname').value=s.gw_custom_name||'';
    const si=s.static_ip||{};$('stipon').checked=!!si.on;
    // Off (no custom values saved yet): prefill with whatever DHCP actually handed out right now, so turning
@@ -606,6 +626,7 @@ async function saveApPass(){const p=$('appass').value;
  $('apmsg').textContent='…';const r=await(await fetch('/api/appass',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'pass='+encodeURIComponent(p)})).json();
  if(!r.ok){$('apmsg').textContent=t('mind. 8 Zeichen (oder leer lassen)','8+ chars (or leave blank)');return;}
  $('appass').value='';$('apmsg').textContent=t('gespeichert ✓','saved ✓');setTimeout(()=>$('apmsg').textContent='',3000);load();}
+async function saveWifiPs(){const m=$('wpsmsg');m.textContent='…';try{const r=await(await fetch('/api/wifips',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'enabled='+($('wifips').checked?'1':'0')})).json();if(!r.ok)throw Error();m.textContent=t('gespeichert ✓','saved ✓');setTimeout(()=>m.textContent='',3000);}catch(e){m.textContent=t('Speichern fehlgeschlagen','save failed');}}
 async function saveApLimit(){const m=$('aplmsg');m.textContent='…';try{const r=await(await fetch('/api/aplimit',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:'enabled='+($('aplim').checked?'1':'0')})).json();if(!r.ok)throw Error();m.textContent=t('gespeichert ✓','saved ✓');setTimeout(()=>m.textContent='',3000);}catch(e){m.textContent=t('Speichern fehlgeschlagen','save failed');}}
 function validIp4(v){return /^(\d{1,3}\.){3}\d{1,3}$/.test(v)&&v.split('.').every(o=>+o>=0&&+o<=255);}
 async function saveStaticIp(){const on=$('stipon').checked;
@@ -634,7 +655,7 @@ async function saveMqtt(){
                  ['mpw',mqMax.pass,t('Passwort','password')],['mt',mqMax.topic,t('Basis-Topic','base topic')]])
   if($(f[0]).value.length>f[1]){$('mqmsg').textContent=f[2]+t(' zu lang: maximal ',' too long: max ')+f[1]+t(' Zeichen',' characters');return;}
  const b=new URLSearchParams();b.set('host',$('mh').value);b.set('port',$('mp').value||1883);b.set('user',$('mu').value);b.set('topic',$('mt').value);if($('mpw').value)b.set('pass',$('mpw').value);
- b.set('fmt',$('mfmt').value);b.set('hadisc',$('mhadisc').checked?'1':'0');
+ b.set('fmt',$('mfmt').value);b.set('hadisc',$('mhadisc').checked?'1':'0');b.set('keepalive',$('mka').value||15);
  b.set('tls',$('mtls').checked?'1':'0');if($('mca').value.trim())b.set('ca',$('mca').value.trim());  // blank CA = keep existing / encrypt-only
  $('mqmsg').textContent='…';
  let ok=true,msg='';

@@ -148,6 +148,27 @@ static bool    g_haDisc  = true;        // publish Home Assistant discovery conf
 // per-value topics are published -- it would create entities that never receive a state.
 static bool haDiscoveryOn() { return g_haDisc && g_mqttFmt != MQTT_FMT_FLAT; }
 
+// ---- WiFi modem sleep, and how long the MQTT link may go quiet (issue #146) -------------------------
+// The Arduino core leaves WiFi in WIFI_PS_MIN_MODEM: the receiver only wakes for the access point's DTIM
+// beacons. That costs tens of milliseconds on every packet, and with some access points it costs far more
+// -- the reporter saw 45-115 broker disconnects a day ("exceeded timeout" on the Mosquitto side), none of
+// them while the gateway was being pinged once a second, i.e. while it never got to doze off. Turning the
+// power save off keeps the receiver on: lower latency, higher idle current. This gateway is mains
+// powered, so that trade is heat, not battery life -- hence a setting rather than a new default.
+// Worth knowing before blaming it for not helping: while BTHome advertising runs, WiFi and BLE share the
+// one antenna, and WIFI_PS_NONE is then only partly honoured -- the radio still sleeps outside its WiFi
+// time slices (ESP-IDF WiFi driver guide, "Wi-Fi Performance and Power Save"). Harmless, just weaker.
+static bool g_wifiPs = true;            // true = the Arduino default (modem sleep on), NVS "obigw"/"wifips"
+
+// PubSubClient's default keepalive is 15 s: it pings every 15 s and a broker gives up after 1.5x that,
+// 22.5 s, so ONE lost ping ends the session. Whatever makes the gateway miss that window -- a dozing
+// radio, a long flash write, a blocking HTTPS call -- a longer keepalive rides out. The cost is noticing
+// a genuinely dead link later. The value goes out in CONNECT, so it only applies from the next connect.
+#define MQTT_KEEPALIVE_MIN   5
+#define MQTT_KEEPALIVE_MAX 300
+#define MQTT_KEEPALIVE_DEF  15
+static uint16_t g_mqttKeepalive = MQTT_KEEPALIVE_DEF;   // seconds, NVS "obigw"/"mqttka"
+
 
 // ---- why did it reboot? ----------------------------------------------------------------------------
 // esp_reset_reason() tells a crash from a clean restart, but every restart this firmware does itself is a
@@ -372,6 +393,7 @@ static void applyMqttClient() {
   netTls.setHandshakeTimeout(5);   // TLS handshake budget (library default: 120 s)
   net.setTimeout(5);               // TCP connect budget for the plain socket
   mqtt.setSocketTimeout(5);        // PubSubClient's own read timeout while waiting for CONNACK etc. (default: 15 s)
+  mqtt.setKeepAlive(g_mqttKeepalive);   // sent in CONNECT -- see g_mqttKeepalive; takes effect on the next connect
   if (g_mqttTls) {
     if (g_mqttCa.length()) netTls.setCACert(g_mqttCa.c_str());
     else                   netTls.setInsecure();     // encrypt only, don't validate the cert chain
@@ -571,6 +593,7 @@ static String statusJson() {
   j += ",\"wifi\":" + String(g_wifiOk ? "true" : "false");
   j += ",\"ip\":\"" + (g_wifiOk ? WiFi.localIP().toString() : String("-")) + "\"";
   j += ",\"wifi_rssi\":" + String(g_wifiOk ? WiFi.RSSI() : 0);
+  j += ",\"wifi_ps\":" + String(g_wifiPs ? "true" : "false");   // modem sleep on/off (issue #146)
   j += ",\"ap\":{\"ssid\":" + jstr(apSsid()) + ",\"pass_set\":" + String(g_apPass[0] ? "true" : "false") +
        ",\"limit\":" + String(g_apLimit ? "true" : "false") + "}";
   j += ",\"static_ip\":{\"on\":" + String(g_staticIpOn ? "true" : "false") + ",\"ip\":" + jstr(g_staticIp) +
@@ -629,6 +652,7 @@ static String statusJson() {
   j += ",\"tls\":" + String(g_mqttTls ? "true" : "false");
   j += ",\"ca_set\":" + String(g_mqttCa.length() ? "true" : "false");
   j += ",\"fmt\":" + String(g_mqttFmt) + ",\"ha_disc\":" + String(g_haDisc ? "true" : "false");
+  j += ",\"keepalive\":" + String(g_mqttKeepalive);
   j += ",\"enabled\":" + String(g_mqttHost[0] ? "true" : "false");
   j += ",\"connected\":" + String(con ? "true" : "false");
   j += ",\"state\":" + jstr(mqttStateText(g_mqttState));
@@ -1136,11 +1160,14 @@ static void handleMqttCfg() {
   if (server.hasArg("ca"))  g_mqttCa  = server.arg("ca");   // PEM CA (blank = encrypt-only / insecure)
   if (server.hasArg("fmt")) { int f = server.arg("fmt").toInt(); if (f >= 0 && f <= MQTT_FMT_BOTH) g_mqttFmt = (uint8_t)f; }
   if (server.hasArg("hadisc")) g_haDisc = server.arg("hadisc") == "1" || server.arg("hadisc") == "true";
+  if (server.hasArg("keepalive")) { long k = server.arg("keepalive").toInt();
+    if (k >= MQTT_KEEPALIVE_MIN && k <= MQTT_KEEPALIVE_MAX) g_mqttKeepalive = (uint16_t)k; }
   prefs.begin("obigw", false);
   prefs.putString("h", g_mqttHost); prefs.putUShort("p", g_mqttPort);
   prefs.putString("u", g_mqttUser); prefs.putString("pw", g_mqttPass); prefs.putString("t", g_mqttTopic);
   prefs.putBool("tls", g_mqttTls); prefs.putString("ca", g_mqttCa);
   prefs.putUChar("mqttfmt", g_mqttFmt); prefs.putBool("hadisc", g_haDisc);
+  prefs.putUShort("mqttka", g_mqttKeepalive);
   prefs.end();
   // Turning discovery off should make the entities go away, not leave them sitting in Home Assistant with
   // no data: empty retained configs remove them (the same mechanism unbinding a reader uses).
@@ -1195,6 +1222,19 @@ static void handleApPassword() {
   prefs.end();
   if (g_apActive) WiFi.softAP(apSsid(), g_apPass[0] ? g_apPass : nullptr);   // re-raise with the new password now
   server.send(200, "application/json", "{\"ok\":true}");
+}
+
+// ---- /api/wifips — WiFi modem sleep on/off (issue #146, see g_wifiPs) ------------------------------
+// Applied right here as well as at boot: WiFi.setSleep() acts on the running station, and the Arduino
+// core re-applies the remembered value on every STA start afterwards, so a reconnect keeps it.
+static void handleWifiPs() {
+  if (server.hasArg("enabled")) {
+    g_wifiPs = server.arg("enabled") == "1" || server.arg("enabled") == "true";
+    prefs.begin("obigw", false); prefs.putBool("wifips", g_wifiPs); prefs.end();
+    WiFi.setSleep(g_wifiPs);
+    Serial.printf("[wifi] modem sleep %s\n", g_wifiPs ? "on (default)" : "off — receiver stays awake");
+  }
+  server.send(200, "application/json", String("{\"ok\":true,\"enabled\":") + (g_wifiPs ? "true" : "false") + "}");
 }
 
 // ---- /api/aplimit — opt-in: no setup AP on a later WiFi drop (see setup_ap.h) -----------------------------
@@ -3480,6 +3520,7 @@ static void startServices() {
   server.on("/api/auth", HTTP_POST, guard(handleAuthCfg));   // set web Basic Auth user/pass
   server.on("/api/appass", HTTP_POST, guard(handleApPassword));  // set the setup-hotspot AP password
   server.on("/api/aplimit", HTTP_POST, guard(handleApLimit));    // setup AP only after boot / button tap
+  server.on("/api/wifips", HTTP_POST, guard(handleWifiPs));      // WiFi modem sleep on/off (issue #146)
   server.on("/api/staticip", HTTP_POST, guard(handleStaticIp));  // custom DHCP / static IP for the STA link
   server.on("/api/tz",   HTTP_POST, guard(handleTz));       // set the timezone (history day-buckets)
   server.on("/api/night_mode", HTTP_POST, guard(handleNightMode)); // disable normal-operation LED activity
@@ -4519,11 +4560,14 @@ static void webTask(void *) {
   g_mqttFmt = prefs.getUChar("mqttfmt", MQTT_FMT_JSON);          // JSON / per-value topics / both (#143)
   if (g_mqttFmt > MQTT_FMT_BOTH) g_mqttFmt = MQTT_FMT_JSON;
   g_haDisc  = prefs.getBool("hadisc", true);                     // announce entities to Home Assistant
+  g_mqttKeepalive = prefs.getUShort("mqttka", MQTT_KEEPALIVE_DEF);               // see g_mqttKeepalive (#146)
+  if (g_mqttKeepalive < MQTT_KEEPALIVE_MIN || g_mqttKeepalive > MQTT_KEEPALIVE_MAX) g_mqttKeepalive = MQTT_KEEPALIVE_DEF;
   g_mqttCa  = prefs.getString("ca", "");         // optional broker CA cert (PEM)
   prefs.getString("au", "").toCharArray(g_authUser, sizeof g_authUser);   // web Basic Auth user (blank = open)
   prefs.getString("ap", "").toCharArray(g_authPass, sizeof g_authPass);
   prefs.getString("appw", "").toCharArray(g_apPass, sizeof g_apPass);     // setup-hotspot AP password (blank = open)
   g_apLimit = prefs.getBool("aplim", false);                              // setup AP only after boot / tap (default off)
+  g_wifiPs  = prefs.getBool("wifips", true);                              // WiFi modem sleep (default on = core default)
   g_ghAuto = prefs.getBool("ghauto", false);                              // periodic GitHub auto-update (default off)
   prefs.getString("ghrepo", "").toCharArray(g_ghRepo, sizeof g_ghRepo);
   g_ghIntervalH = prefs.getUInt("ghivl", 24);
@@ -4573,6 +4617,8 @@ static void webTask(void *) {
   wm.setEnableConfigPortal(false);   // never auto-launch the portal — it's on-demand (WiFi button / runPortal)
   wm.setCaptivePortalEnable(false);  // no DNS-hijack redirect -> the OS won't auto-pop a captive window
   wm.setBreakAfterConfig(true);
+  WiFi.setSleep(g_wifiPs);   // before the station comes up; the core re-applies it on every STA start
+  if (!g_wifiPs) Serial.println("[wifi] modem sleep off — receiver stays awake (setting)");
   applyStaticIp(); applyWmStaticIp();
   Serial.printf("[web] WiFi: trying saved network (dashboard stays reachable either way, AP '%s')\n", apSsid());
   if (!wm.autoConnect(apSsid(), g_apPass[0] ? g_apPass : nullptr)) {   // try saved creds only; on failure bring up our own AP for the dashboard

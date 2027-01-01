@@ -374,6 +374,19 @@ For BTHome, the receiving Bluetooth proxy matters too: ESPHome's default passive
 - **Subscribe**: `‹base›/+/set_interval` (see above).
 - **Status** is exposed on `/api/status` (`connected`, `state`, `pub_count`, `last_pub_s`) and shown in the
   dashboard MQTT panel.
+- **Keepalive** — how long the link may stay quiet, in *Settings → MQTT*. The default is 15 s, which is
+  PubSubClient's: the gateway pings every 15 s and a broker gives up after 1.5× that, 22.5 s. The
+  gateway's own state topic also goes out every 15 s, so a single late or lost publish is enough to be
+  dropped. Raising it (60 s is a common broker default) rides out a dozing radio, a long flash write or a
+  blocking HTTPS call; the cost is noticing a genuinely dead link later. The value is sent in CONNECT, so
+  it applies from the next connect ([#146](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/146)).
+- **Still dropping off the broker?** *Settings → WiFi* has a **WiFi power save** switch. On — the default,
+  and the Arduino core's — the receiver only wakes for the access point's DTIM beacons: measured on a
+  stock C3 gateway, 69 ms median ping and 122 ms at the 90th percentile. Off, it stays awake: 10 ms median,
+  20 ms at p90. Some access points lose buffered traffic for a sleeping station for much longer than that,
+  which is what this is for. It costs idle current and so a little heat — the gateway is mains powered, so
+  not battery life. While BTHome advertising runs, WiFi and BLE share one antenna and "off" is only partly
+  honoured: the radio still sleeps outside its WiFi time slices.
 - All settings are configurable in the web UI and persisted in NVS.
 
 ### MQTTS (TLS) — what is checked, and how to debug it
@@ -993,6 +1006,21 @@ Bei BTHome zählt auch der empfangende Bluetooth-Proxy: ESPHomes Standard-Scanfe
 - **Subscribe**: `‹base›/+/set_interval` (siehe oben).
 - **Status** liegt auf `/api/status` (`connected`, `state`, `pub_count`, `last_pub_s`) und wird im
   MQTT-Panel angezeigt.
+- **Keepalive** — wie lange die Verbindung still sein darf, unter *Einstellungen → MQTT*. Standard sind
+  15 s, der Wert von PubSubClient: das Gateway pingt alle 15 s, ein Broker gibt nach dem 1,5-Fachen auf,
+  also nach 22,5 s. Das eigene Status-Topic des Gateways geht ebenfalls alle 15 s raus — ein einziger
+  verspäteter oder verlorener Publish reicht damit für einen Rauswurf. Ein höherer Wert (60 s ist bei
+  Brokern üblich) übersteht einen schlafenden Funk, einen langen Flash-Schreibvorgang oder einen
+  blockierenden HTTPS-Aufruf; dafür fällt eine wirklich tote Verbindung später auf. Der Wert geht im
+  CONNECT raus, gilt also ab der nächsten Verbindung ([#146](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/146)).
+- **Trotzdem ständig Verbindungsabbrüche?** Unter *Einstellungen → WLAN* gibt es einen Schalter
+  **WLAN-Stromsparmodus**. An — Standard, und so macht es auch der Arduino-Core — wacht der Empfänger nur
+  zu den DTIM-Beacons des Access Points auf: auf einem Original-C3-Gateway gemessen 69 ms Median-Ping und
+  122 ms im 90. Perzentil. Aus bleibt er wach: 10 ms Median, 20 ms bei p90. Manche Access Points verlieren
+  gepufferten Verkehr für eine schlafende Station deutlich länger — genau dafür ist der Schalter da. Er
+  kostet Ruhestrom und damit etwas Wärme — das Gateway hängt am Netz, es geht also nicht um Akkulaufzeit.
+  Während BTHome sendet, teilen sich WLAN und Bluetooth eine Antenne und „aus“ wirkt nur teilweise: der
+  Funk schläft dann weiterhin außerhalb seiner WLAN-Zeitscheiben.
 - Alle Einstellungen sind in der Web-UI konfigurierbar und im NVS persistiert.
 
 ### MQTTS (TLS) — was geprüft wird und wie man es debuggt
