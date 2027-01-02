@@ -9,6 +9,7 @@
 #include "reader.h"
 #include "flash_dbg.h"
 #include "hist_ram.h"             // in-RAM sample ring for the reduced/off history storage modes
+#include "daily_log.h"            // the daily summary's chronological-order rules (issue #149)
 #include <WiFi.h>
 #include <WiFiManager.h>          // tzapu/WiFiManager
 #include <WebServer.h>
@@ -2291,7 +2292,7 @@ static bool forEachLine(const String &path, F cb) {
 static bool rowEpochSane(const String &line) {
   int fc = line.indexOf(',');
   unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
-  return ep > 1735689600UL && ep < 4102444800UL;
+  return obi_daily_day_sane((uint32_t)ep);   // one window for every consumer, see daily_log.h
 }
 
 // Per-reader raw-sample file cap before compaction. On the OTA-tail store this is the store's capacity
@@ -2431,6 +2432,24 @@ static size_t dailyCapBytes() {
   return budget / (size_t)dailyReaderCount();
 }
 
+// Put a daily summary back into strictly increasing day order (see daily_log.h for why that matters and
+// for the rules). Done on the String in place, so a long file is not duplicated on a thin heap; the
+// result is shorter or the same, never longer.
+static String dailyInOrder(String all) {
+  if (!all.length()) return all;
+  int dropped = 0;
+  size_t n = obi_daily_in_order(&all[0], all.length(), &dropped);
+  all.remove(n);
+  if (dropped)
+    Serial.printf("[hist] daily log: dropped %d row(s) that went backwards in time (issue #149)\n", dropped);
+  return all;
+}
+
+// Every read of a daily summary goes through here, so a file that still carries out-of-order rows from
+// an older firmware reads correctly straight away -- and is rewritten clean the next time a row is
+// persisted (persistDaily() feeds this very result back to withDailyRow()).
+static String readDaily(const String &id) { return dailyInOrder(fsRead(fpD(id))); }
+
 // Return daily CSV with one row upserted. The same helper persists completed days and adds today's
 // RAM-only row to API responses. `capBytes` is this reader's current fair share (see dailyCapBytes());
 // trimming is byte-based (like appendLineCapped()'s raw-sample cap) rather than a fixed row count so it
@@ -2450,6 +2469,14 @@ static String withDailyRow(String all, uint32_t dayStart, uint32_t imp, uint32_t
     if (all[end - 1] == '\n') end--;                     // ignore trailing newline
     int start = all.lastIndexOf('\n', end - 1) + 1;      // start index of the last line (0 if single line)
     uint32_t lastDay = strtoul(all.substring(start, end).c_str(), nullptr, 10);
+    // A row older than the newest one already stored must never be appended: every consumer reads this
+    // file as a chronological list, so it would show up as an empty day AND put the whole gap into the
+    // row after it (issue #149 -- see obi_daily_row_ok() in daily_log.h).
+    if (!obi_daily_row_ok(lastDay, dayStart)) {
+      Serial.printf("[hist] daily log: refused a row for day %lu, already at %lu (issue #149)\n",
+                    (unsigned long)dayStart, (unsigned long)lastDay);
+      return all;
+    }
     if (lastDay == dayStart) content = all.substring(0, start) + row + "\n";   // replace today's row
     else {
       content = all;
@@ -2473,7 +2500,8 @@ static void persistDaily(const String &id, uint32_t dayStart, uint32_t imp, uint
                           uint32_t dayWh, uint32_t nightWh, uint32_t htWh, uint32_t stWh, uint32_t ntWh) {
   if (g_histMode >= 2 || !g_fsOk) return;
   String path = fpD(id);
-  fsWrite(path, withDailyRow(fsRead(path), dayStart, imp, exp, dayWh, nightWh, htWh, stWh, ntWh, dailyCapBytes()));
+  fsWrite(path, withDailyRow(dailyInOrder(fsRead(path)), dayStart, imp, exp, dayWh, nightWh, htWh, stWh,
+                             ntWh, dailyCapBytes()));
 }
 
 static uint32_t localDayStart(time_t ep) {
@@ -2536,7 +2564,7 @@ static bool lastSample(const String &id, uint32_t &ep, uint32_t &imp, uint32_t &
 // the raw sample log. That makes it the right fallback for beginDay()'s "reboot happened today, not
 // overnight" case below.
 static bool lastDailyRow(const String &id, uint32_t &dayStart, uint32_t &imp, uint32_t &exp) {
-  String all = fsRead(fpD(id));
+  String all = readDaily(id);
   int end = (int)all.length();
   while (end > 0 && (all[end - 1] == '\n' || all[end - 1] == '\r')) end--;
   if (end == 0) return false;
@@ -2563,11 +2591,17 @@ static void beginDay(int slot, const String &id, uint32_t dayStart) {
   if (d.day == 0) {
     uint32_t oldEp, oldImp, oldExp;
     bool haveClose = false;
+    uint32_t sDay = 0, sImp = 0, sExp = 0;
+    bool haveStored = lastDailyRow(id, sDay, sImp, sExp);
     if (lastSample(id, oldEp, oldImp, oldExp)) {
       uint32_t oldDay = localDayStart((time_t)oldEp);
       // no day/night or HT/ST/NT split recoverable across a reboot gap -- the live accumulator that would
-      // have tracked it started fresh this boot, same as every other in-RAM-only state
-      if (oldDay != dayStart) {
+      // have tracked it started fresh this boot, same as every other in-RAM-only state.
+      // The raw log only speaks for a day that is past AND newer than anything already in the daily file:
+      // once it stops being written (history storage on "daily rows only", or a store that came back empty
+      // after a firmware update) it keeps handing back the SAME months-old row at every reboot, and taking
+      // it used to re-create that long-closed day and bill today with the whole gap (issue #149).
+      if (obi_daily_close_usable(oldDay, haveStored ? sDay : 0, dayStart)) {
         persistDaily(id, oldDay, oldImp, oldExp, 0, 0, 0, 0, 0);
         d.impStart = oldImp; d.expStart = oldExp; d.haveStart = true;   // genuine previous-day close
         haveClose = true;
@@ -2580,9 +2614,8 @@ static void beginDay(int slot, const String &id, uint32_t dayStart) {
       // back empty (issue #108; on boards without that store the log is simply short-retention). The
       // daily-summary file is untouched in both cases and its last row is still the last COMPLETED day's
       // close, so recover the baseline from there rather than reporting "no today" until midnight.
-      uint32_t pDay, pImp, pExp;
-      if (lastDailyRow(id, pDay, pImp, pExp) && pDay != dayStart) {
-        d.impStart = pImp; d.expStart = pExp; d.haveStart = true;
+      if (haveStored && sDay != dayStart) {
+        d.impStart = sImp; d.expStart = sExp; d.haveStart = true;
       } else {
         d.haveStart = false;   // no completed-day close on record either -- truly nothing to start from
       }
@@ -2729,7 +2762,7 @@ static bool readerMonthStats(int slot, const String &id, const Reader &r, float 
   MonthCache &mc = hMonth[slot];
   if (mc.upToDay != today) {           // first call of a new day (or after a reboot): re-sum the month
     mc.wh = 0; mc.cost = 0;
-    String all = g_fsOk ? fsRead(fpD(id)) : String();
+    String all = g_fsOk ? readDaily(id) : String();
     int i = 0, n = (int)all.length();
     unsigned long prevImp = 0;
     bool havePrev = false;
@@ -2977,7 +3010,7 @@ static void handleHistoryApi() {
     out.done(); }
   server.sendContent("],\"daily\":[");
   {
-    String d = g_fsOk ? fsRead(fpD(id)) : String();
+    String d = g_fsOk ? readDaily(id) : String();
     for (int i = 0; i < MAX_READERS; i++)
       if (hDaily[i].day && readers[i].used && hex(readers[i].handle, 3) == id) {
         d = withDailyRow(d, hDaily[i].day, hDaily[i].imp, hDaily[i].exp, hDaily[i].dayWh, hDaily[i].nightWh,
@@ -3002,7 +3035,7 @@ static String isoLocal(time_t ep) {
 // here (unlike the raw/sample log, which the HTTP download path keeps chunked instead).
 static String buildDailyCsv(const String &id) {
   if (!g_fsOk) return String();
-  String d = fsRead(fpD(id));
+  String d = readDaily(id);
   for (int i = 0; i < MAX_READERS; i++)
     if (hDaily[i].day && readers[i].used && hex(readers[i].handle, 3) == id) {
       d = withDailyRow(d, hDaily[i].day, hDaily[i].imp, hDaily[i].exp, hDaily[i].dayWh, hDaily[i].nightWh,
@@ -3017,7 +3050,7 @@ static String buildDailyCsv(const String &id) {
     if (!line.length()) continue;
     int fc = line.indexOf(',');
     unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
-    if (ep <= 1735689600UL || ep >= 4102444800UL) continue;   // same epoch sanity bound as sendCsvRows()
+    if (!obi_daily_day_sane((uint32_t)ep)) continue;          // same epoch sanity bound as sendCsvRows()
     if (ep < g_ftpWinStart || ep >= g_ftpWinEnd) continue;    // outside the FTP export's selected window (see ftpWindowBounds())
     out += isoLocal((time_t)ep); out += ","; out += line; out += "\n";
   }
@@ -3397,7 +3430,7 @@ static void sendCsvRows(const String &csv, const char *header) {
     if (!line.length()) continue;
     int fc = line.indexOf(',');
     unsigned long ep = strtoul((fc < 0 ? line : line.substring(0, fc)).c_str(), nullptr, 10);
-    if (ep <= 1735689600UL || ep >= 4102444800UL) continue;
+    if (!obi_daily_day_sane((uint32_t)ep)) continue;
     chunk += isoLocal((time_t)ep); chunk += ","; chunk += line; chunk += "\n";
     if (chunk.length() > 1400) { server.sendContent(chunk); chunk = ""; }
   }
@@ -3423,7 +3456,7 @@ static void handleHistoryCsv() {
   server.send(200, "text/csv", "");
   if (g_fsOk || g_histMode != 0) {
     if (daily) {
-      String d = g_fsOk ? fsRead(fpD(id)) : String();
+      String d = g_fsOk ? readDaily(id) : String();
       for (int i = 0; i < MAX_READERS; i++)
         if (hDaily[i].day && readers[i].used && hex(readers[i].handle, 3) == id) {
           d = withDailyRow(d, hDaily[i].day, hDaily[i].imp, hDaily[i].exp, hDaily[i].dayWh, hDaily[i].nightWh,

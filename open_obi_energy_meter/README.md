@@ -283,6 +283,17 @@ purely from the import/export counter deltas — useful when a meter's own Watt 
   stays on the 128 KB partition until either `/debug` → **Release the slot for history** or the first
   self-update overwrites that image anyway ([#100](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/100)). Whatever was already logged moves across at the
   switch.
+- **A day that went backwards repairs itself.** The daily rollup is read everywhere as a chronological
+  list — each day's energy is the difference to the row before it — so a single row dated earlier than
+  its predecessor shows up as an empty day *and* dumps the whole gap into the day after it
+  ([#149](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/149)). A gateway whose raw sample log had stopped
+  growing (history storage on *daily rows only*, or a store that came back empty after a firmware
+  update) used to recover the same months-old “previous day close” from it at every reboot and append
+  exactly that. Two rules now hold the file in order: a recovered close counts only when it is in the
+  past **and** newer than everything already stored, and a row older than the newest one is refused.
+  A file that already carries such rows is put right on the next read and written back clean at the next
+  day rollover — nothing to wipe. The same pass drops rows stamped outside 2025–2100, which a gateway
+  that once ran with a corrupt clock can leave behind.
 - **Monthly and yearly tables** sit above the daily charts: consumption, cost, feed-in and earnings per
   calendar month and year, and each row ends with the **meter reading at the close of that period**
   ([#148](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/148)) — the number you write down for the utility, not a
@@ -910,6 +921,18 @@ Vorzeichenerweiterung bei negativer Leistung, die manche DWSB20-2TH-Einheiten be
   Firmware-Image, das sie nicht selbst geschrieben hat, unangetastet und bleibt bei der 128-KB-Partition,
   bis entweder `/debug` → **Slot für die History freigeben** gedrückt wird oder das erste Self-Update dieses
   Image ohnehin überschreibt ([#100](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/100)). Was bis dahin geloggt wurde, zieht beim Umschalten mit.
+- **Ein Rückwärtssprung im Tagesverlauf repariert sich selbst.** Die Tages-Zusammenfassung wird überall
+  als chronologische Liste gelesen — die Energie eines Tages ist die Differenz zur Zeile davor. Eine
+  einzige Zeile mit einem älteren Datum als ihr Vorgänger erscheint deshalb als leerer Tag **und** kippt
+  die ganze Lücke in den Tag danach ([#149](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/149)).
+  Ein Gateway, dessen Rohdaten-Log nicht mehr wächst (Verlaufsspeicher auf *nur Tageswerte*, oder ein
+  Speicher, der nach einem Firmware-Update leer zurückkam), hat daraus bei jedem Neustart denselben
+  monatealten „Tagesabschluss“ geholt und genau so eine Zeile angehängt. Zwei Regeln halten die Datei
+  jetzt in Ordnung: ein wiederhergestellter Abschluss zählt nur, wenn er in der Vergangenheit liegt
+  **und** neuer ist als alles Gespeicherte, und eine Zeile älter als die neueste wird abgelehnt. Eine
+  Datei, die solche Zeilen schon enthält, wird beim nächsten Lesen geradegezogen und beim nächsten
+  Tageswechsel sauber zurückgeschrieben — nichts zu löschen. Derselbe Durchgang entfernt Zeilen mit
+  einem Datum außerhalb 2025–2100, wie sie eine kaputte Uhr hinterlassen kann.
 - **Monats- und Jahres-Tabelle** stehen über den Tages-Diagrammen: Verbrauch, Kosten, Einspeisung und
   Erlös je Kalendermonat und -jahr, und jede Zeile endet mit dem **Zählerstand zum Ende des jeweiligen
   Zeitraums** ([#148](https://github.com/atc1441/OBI_Energy_Tracker_Local_Cloud/issues/148)) — also der Wert, den man dem
